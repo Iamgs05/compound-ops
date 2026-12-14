@@ -1,6 +1,6 @@
 # CompoundOps 使用与操作手册
 
-> **版本声明**：本手册对应 CompoundOps **v0.20.2**。本手册命令与行为以仓库源码为准，用 `compoundops --version` 核对本地版本。
+> **版本声明**：本手册对应 CompoundOps **v0.21.0**。本手册命令与行为以仓库源码为准，用 `compoundops --version` 核对本地版本。
 
 **贡献者约定**
 
@@ -22,7 +22,7 @@
 
 ### 手册用法
 
-本手册对应 CompoundOps **v0.20.2**。命令与行为以仓库源码为准；拿不准时用 `$COMPOUNDOPS --version` 核对本地版本。
+本手册对应 CompoundOps **v0.21.0**。命令与行为以仓库源码为准；拿不准时用 `$COMPOUNDOPS --version` 核对本地版本。
 
 手册中的 `$COMPOUNDOPS` 是调用占位符：已把 `compoundops` 装上 PATH 的读者可直接把它替换为 `compoundops`。除非另有说明，示例命令都假设当前目录（cwd）在目标项目的根目录——本手册统一使用仓库自带的示例项目 `examples/image-search`。
 
@@ -67,7 +67,7 @@
 
 本手册不复制安装命令——`pip install` / `git clone` / `skill-install` 这类命令本就不可进文档示例会话。安装（CLI 的 git tag 直装与 wheel 备用两种方式）与三端 skill 安装（用户级 `--host all` 一次装全、`--project` 随项目仓库分发）的权威步骤见 [quickstart-zh.md](quickstart-zh.md) §1。
 
-装好后用 `$COMPOUNDOPS --version` 核对版本——本手册对应 **v0.20.2**（封面版本声明）；该命令的运行示例是第 3 章开头的示例块（第 1 章总览亦提及），此处不重复。从仓库源码（未 pip 安装）运行时，让 `$COMPOUNDOPS` 指向仓库解释器，方法见 quickstart §1 的"验证安装"。
+装好后用 `$COMPOUNDOPS --version` 核对版本——本手册对应 **v0.21.0**（封面版本声明）；该命令的运行示例是第 3 章开头的示例块（第 1 章总览亦提及），此处不重复。从仓库源码（未 pip 安装）运行时，让 `$COMPOUNDOPS` 指向仓库解释器，方法见 quickstart §1 的"验证安装"。
 
 升级一句带过：发新版只打新 tag、不改写旧 tag，升级即**换新 tag 重装**——先更 CLI、再重装 skill、最后 `skill-check` 验证两端一致；命令与顺序见 quickstart 的"升级到新版本"一节，`skill-check` 的行为见第 7 章。怀疑文档行为与本机不符时，第一步永远是 `$COMPOUNDOPS --version` 自查（第 8 章 FAQ 第 7 条）。
 
@@ -1367,3 +1367,44 @@ deny:                        # 全命令行 glob（fnmatch）：任何模式（�
 ```
 
 **项目只能收紧、不能放松**：`deny` 在所有模式逻辑之前检查，manifest 没有任何字段能触碰它——把被拒命令写进 `read_only_commands` 也无效。被拒命令的结果带 `denied by org safety baseline: rule '<模式>'`（记入 commands.log 与 evidence）。变量未设置时特性关闭（行为与历史版本一致）；**设置了但文件缺失/损坏则所有工作流直接退出 `3`**——坏基线绝不静默忽略。留痕：`run.yaml` 的 `safety_baseline` 字段 + commands.log 的逐命令 host/status,「哪个基线版本放行了哪条命令」可回溯。安全模型详见 security-model §3。
+
+## Windows
+
+本地项目自动使用当前系统。在 Windows PowerShell 5.1 中可用
+`compoundops init --template empty` 从空清单开始。默认模板中的 MySQL、Redis、
+示例进程和 HTTP 地址都需要按项目修改。使用 `inspect --json` 核对事实和各项状态。系统、磁盘和内存全部无法采集时，
+inspect 返回 1 并记录错误。仅缺少 Python 或示例服务不会触发该错误。
+
+SSH 默认面向 POSIX 系统。Windows 操作端管理 Linux 时，保留 Linux 路径和命令，
+使用系统 OpenSSH 和密钥认证。Windows 操作端关闭连接复用，不支持
+`password_env`。Windows 目标需有可用的 `powershell.exe`，无需安装 CompoundOps。
+在 SSH 环境或 `hosts` 下的角色声明 `platform: windows`。角色可用
+`platform: posix` 覆盖环境设置。示例见[混合环境](architecture.md#windows-targets)。
+
+```yaml
+project: {name: example}
+environments:
+  dev: {type: local}
+  test:
+    type: ssh
+    host: win-test
+    platform: windows
+    workdir: 'C:\Project Files\app'
+services:
+  events:
+    health:
+      type: command
+      command: "if ((Get-Service -Name EventLog).Status -ne 'Running') { exit 1 }"
+    logs:
+      paths: ['logs\app.log']
+test:
+  command: '& .\scripts\test.ps1'
+```
+
+本例假设 dev 也在 Windows 上。用项目自己的服务名和脚本替换示例。服务停止或
+不存在时健康检查失败。进程按可见命令行匹配 .NET 正则，端口检查连接本机，
+日志读取 UTF-8 文件末 50 行，磁盘检查使用本地盘符。内置探针会解析带空格和
+方括号的路径。自定义 PowerShell 命令遇到方括号目录时，建议将绝对路径传给
+`-LiteralPath`。脚本和经验预检按原文执行，Bash 包装脚本需要自行提供 PowerShell
+等价版本。命令以非交互方式运行，标准输入用于传输请求。READ 模式下自定义
+日志命令和诊断命令需在 `read_only_commands` 中列出完整命令，并审查其只读性。

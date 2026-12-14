@@ -9,10 +9,9 @@ high-severity verified experience blocks APPLY unless --accept-risks.
 
 from __future__ import annotations
 
-import json
-
 from compoundops.health.checker import check_health
-from compoundops.models.manifest import service_scope
+from compoundops.health.probes import log_tail
+from compoundops.models.manifest import service_scope, target_platform
 from compoundops.models.run import RunStatus, RunStep
 from compoundops.safety.policy import check_approval, check_workflow
 from compoundops.run.approvals import plan_digest
@@ -83,8 +82,8 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
 
     if ctx.mode.value == "plan":
         ctx.recorder.add_step(RunStep("plan", "successful", "plan generated (plan-only run)"))
-        ctx.recorder.add_evidence("plan.json", json.dumps(
-            {"plan": plan, "preflight": preflight}, indent=2))
+        ctx.recorder.add_json_evidence(
+            "plan.json", {"plan": plan, "preflight": preflight})
         ctx.recorder.finish(RunStatus.successful, resolution="plan generated, nothing executed",
                             recalled=recalled_ids)
         human = [f"deploy plan for {ctx.manifest.project.name}/{ctx.env_name}:"]
@@ -196,7 +195,7 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
     ctx.recorder.add_step(RunStep("verify",
                                   "successful" if report.overall != "FAILED" else "failed",
                                   f"health overall={report.overall}"))
-    ctx.recorder.add_evidence("post-deploy-health.json", json.dumps(report.to_dict(), indent=2))
+    ctx.recorder.add_json_evidence("post-deploy-health.json", report.to_dict())
     if report.overall == "FAILED":
         problem = "post-deploy verification FAILED"
         resolution = "inspect evidence/post-deploy-health.json"
@@ -316,8 +315,9 @@ def _collect_service_logs(ctx: WorkflowContext) -> list[str]:
             parts.append(f"$ {svc.logs.command}\n"
                          f"{result.stdout or result.stderr or '(no output)'}")
         for path in svc.logs.paths:
-            result = executor.run(f"tail -n 50 {path}", timeout=30)
-            parts.append(f"$ tail -n 50 {path}\n{result.stdout or '(no output)'}")
+            cmd = log_tail(path, target_platform(ctx.env, svc.host))
+            result = executor.run(cmd, timeout=30)
+            parts.append(f"$ {cmd}\n{result.stdout or '(no output)'}")
         if parts:
             name = f"service-{svc.name}-logs.txt"
             ctx.recorder.add_evidence(name, full_evidence_text("\n\n".join(parts)))

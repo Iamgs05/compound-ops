@@ -8,8 +8,6 @@ Build/backfill/migrate jobs get the same run/evidence discipline as deploy.
 
 from __future__ import annotations
 
-import json
-
 from compoundops.health.checker import check_health
 from compoundops.models.run import RunStatus, RunStep
 from compoundops.safety.policy import check_approval, check_workflow
@@ -82,12 +80,12 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
                                f"  run record: {ctx.recorder.run_dir}"])
 
     if spec.verify == "health":
-        report = check_health(ctx.manifest, ctx.env_name, ctx.executor)
+        report = check_health(ctx.manifest, ctx.env_name, ctx.executor,
+                              service_executor=ctx.executor_for)
         ctx.recorder.add_step(RunStep("verify",
                                       "successful" if report.overall != "FAILED" else "failed",
                                       f"health overall={report.overall}"))
-        ctx.recorder.add_evidence("post-task-health.json",
-                                  json.dumps(report.to_dict(), indent=2))
+        ctx.recorder.add_json_evidence("post-task-health.json", report.to_dict())
         if report.overall == "FAILED":
             problem = f"post-task verification FAILED for '{task_name}'"
             ctx.recorder.finish(RunStatus.failed, problems=[problem],
