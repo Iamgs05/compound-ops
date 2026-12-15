@@ -216,9 +216,16 @@ def _probe_service(svc: ServiceSpec, executor: Executor,
     for channel, (source, cmd) in enumerate(channels, start=1):
         result = executor.run(cmd, timeout=30)
         output = log_output(result)
-        if not result.ok and not result.stdout:
-            reason = output.strip() or f"exit={result.exit_code}"
-            output = f"(no output: {reason})"
+        if not result.ok:
+            reason = (result.status.value if result.exit_code is None
+                      else f"exit={result.exit_code}")
+            if result.stdout:
+                output = f"(log unavailable: {reason})\n{output}"
+            else:
+                detail = output.strip() or reason
+                if result.exit_code is None and result.stderr.strip():
+                    detail = f"{reason}: {detail}"
+                output = f"(no output: {detail})"
         if recorder:
             output = recorder.redact(output)
         tail = _bounded(output, 4000, f"logs/{svc.name}-{channel}.txt", recorder)

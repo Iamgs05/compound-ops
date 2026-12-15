@@ -37,8 +37,14 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
                              service.logs.command))
         for label, cmd in channels:
             result = ctx.executor_for(service).run(cmd, timeout=30)
-            output = ctx.recorder.redact(log_output(result))
-            hits = [ln.strip()[:200] for ln in output.splitlines() if _ERROR_PATTERN.search(ln)][:5]
+            output = log_output(result)
+            hits = []
+            if _ERROR_PATTERN.search(output):
+                # Redact the whole stream before taking excerpts (secrets can
+                # span lines). A masked keyword must still degrade verification.
+                safe = ctx.recorder.redact(output)
+                hits = [ln.strip()[:200] for ln in safe.splitlines()
+                        if _ERROR_PATTERN.search(ln)][:5] or ["error in redacted log content"]
             if not result.ok:
                 reason = ctx.recorder.redact(result.stderr).strip()
                 if not reason:

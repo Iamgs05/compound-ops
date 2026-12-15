@@ -491,3 +491,14 @@ def test_unavailable_disk_returns_degraded_with_exit_zero(tmp_project, workflow,
     task = "health" if workflow is run_health else "verify"
     result = workflow(make_ctx(tmp_project, task, SafetyMode.read, executor=ex))
     assert result.payload[key] == "DEGRADED" and result.exit_code == 0
+
+
+def test_verify_detects_errors_hidden_by_redaction(tmp_project, healthy_disk):
+    ex = FakeExecutor(script={**healthy_disk,
+                              "tail -n 50 logs/api.log": (0, "auth: ERROR login denied")})
+    ctx = make_ctx(tmp_project, "verify", SafetyMode.read, executor=ex)
+    result = run_verify(ctx)
+    assert result.payload["status"] == "DEGRADED"
+    assert result.payload["log_findings"][0]["lines"]
+    for text in (str(result.payload), (ctx.recorder.run_dir / "evidence/verify.json").read_text()):
+        assert "auth: ERROR" not in text

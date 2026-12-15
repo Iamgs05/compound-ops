@@ -455,3 +455,23 @@ def test_recent_runs_filter_env_before_limit(tmp_project):
     bundle = collect_evidence(load_manifest(tmp_project), "dev", FakeExecutor())
     assert [r["id"] for r in bundle.recent_runs] == ["run-dev"]
     assert not bundle.failing_signals
+
+
+@pytest.mark.parametrize("output", ["", "partial log"])
+def test_log_timeout_retains_status_and_partial_output(tmp_project, output):
+    from compoundops.models.execution import ExecStatus
+
+    class TimeoutExecutor(FakeExecutor):
+        def run(self, command, **kwargs):
+            result = super().run(command, **kwargs)
+            if command.startswith("tail "):
+                result.status = ExecStatus.timeout
+                result.exit_code = None
+                result.stdout = output
+            return result
+
+    bundle = collect_evidence(load_manifest(tmp_project), "dev", TimeoutExecutor())
+    log = bundle.services[0]["logs"][0]
+    assert log["available"] is False
+    assert "timeout" in log["tail"] and "exit=None" not in log["tail"]
+    assert output in log["tail"]
