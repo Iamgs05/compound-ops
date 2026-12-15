@@ -96,7 +96,11 @@ def test_diagnose_survives_unreadable_history(tmp_path):
     runs = project / ".ops/runs"
     write_run(runs, "run-valid", environment="dev")
     write_run(runs, "run-malformed", environment="dev", problems=1)
-    for name, content in (("run-list", b"- invalid"), ("run-binary", b"\xff")):
+    for name, content in (
+        ("run-list", b"- invalid"),
+        ("run-binary", b"\xff"),
+        ("run-invalid-date", b"finished_at: 2026-13-02T00:00:00Z"),
+    ):
         (write_run(runs, name) / "run.yaml").write_bytes(content)
 
     proc = run_cli(["diagnose", "--service", "worker", "--json"], project)

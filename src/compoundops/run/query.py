@@ -99,9 +99,10 @@ def _load_one(run_dir: Path) -> RunSummary:
     yaml_path = run_dir / "run.yaml"
     if not yaml_path.is_file():
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
+    # YAML timestamp construction can raise ValueError before field validation.
     try:
         data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+    except (OSError, yaml.YAMLError, ValueError, OverflowError):
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
     if not isinstance(data, dict):
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
@@ -356,7 +357,7 @@ def read_run_yaml(run: RunSummary) -> dict | None:
         return None
     try:
         data = yaml.safe_load((run.dir / "run.yaml").read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+    except (OSError, yaml.YAMLError, ValueError, OverflowError):
         return None
     return data if isinstance(data, dict) else None
 
