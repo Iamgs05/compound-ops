@@ -106,3 +106,19 @@ def test_diagnose_survives_unreadable_history(tmp_path):
     assert Path(payload["data"]["report"]).exists()
     assert (Path(payload["run"]) / "summary.md").exists()
     assert (Path(payload["run"]) / "status").read_text().strip() == "successful"
+
+
+def test_other_env_failure_does_not_change_exit_code(tmp_path):
+    from test_runs_query import write_run
+
+    project = diagnose_project(tmp_path)
+    runs = project / ".ops/runs"
+    for env, expected in (("test", 0), ("dev", 1)):
+        write_run(runs, f"run-{env}", environment=env, status="failed")
+        proc = run_cli(["diagnose", "--env", "dev", "--service", "worker", "--json"], project)
+        assert proc.returncode == expected, proc.stderr
+        data = json.loads(proc.stdout)["data"]
+        report = Path(data["report"]).read_text()
+        assert "run-test" not in report and "run-test" not in proc.stdout
+        assert ("run-dev" in report) == bool(expected)
+        assert len(data["failing_signals"]) == expected

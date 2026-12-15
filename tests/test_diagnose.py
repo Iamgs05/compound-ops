@@ -440,3 +440,18 @@ class TestDiagnoseScopeFiltering:
         result = run_diagnose(ctx)
         assert result.status == RunStatus.error and result.exit_code == 3
         assert "not in scope" in result.human_text()
+
+
+def test_recent_runs_filter_env_before_limit(tmp_project):
+    from test_runs_query import write_run
+
+    runs = tmp_project / ".ops/runs"
+    write_run(runs, "run-dev", environment="dev",
+              finished_at="2026-01-01T00:00:00+00:00")
+    for i, env in enumerate(("test", "test", "test", None)):
+        write_run(runs, f"run-other-{i}", environment=env, status="failed",
+                  finished_at="2026-01-02T00:00:00+00:00")
+
+    bundle = collect_evidence(load_manifest(tmp_project), "dev", FakeExecutor())
+    assert [r["id"] for r in bundle.recent_runs] == ["run-dev"]
+    assert not bundle.failing_signals

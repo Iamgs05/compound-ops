@@ -297,7 +297,7 @@ rollback plan for image-search/test:
 
 ### `compoundops diagnose`
 
-**何时用**：出了症状、需要证据驱动定位时。diagnose 是严格分工的：CLI 只做**只读采集**——系统事实、逐服务探测与日志尾、依赖状态、最近的 deploy/test/rollback 运行、召回经验（含未审核候选）——产出 `diagnose-bundle.yaml`（机器可读全量）与 `diagnose-report.md`（给人/agent 读的叙事报告，末尾附假设工作区）。假设形成、根因推理、修复规划是 agent 或人的工作；**修复不发生在 diagnose 里**——第 1 章模式表里 diagnose 的最低模式是 read，但任何修复都必须另走 manifest 声明的命令（test/deploy/rollback/run）或在 `--mode plan` 下拟出修复计划、经审批后在 `--mode apply` 执行；报告的工作区明文要求"never mutate the target directly from diagnose"。CLI 永远不会"见错误即自动修"。
+**何时用**：出了症状、需要证据驱动定位时。diagnose 是严格分工的：CLI 只做**只读采集**——系统事实、逐服务探测与日志尾、依赖状态、所选环境的近期运行、召回经验（含未审核候选）——产出 `diagnose-bundle.yaml`（机器可读全量）与 `diagnose-report.md`（给人/agent 读的叙事报告，末尾附假设工作区）。假设形成、根因推理、修复规划是 agent 或人的工作；**修复不发生在 diagnose 里**——第 1 章模式表里 diagnose 的最低模式是 read，但任何修复都必须另走 manifest 声明的命令（test/deploy/rollback/run）或在 `--mode plan` 下拟出修复计划、经审批后在 `--mode apply` 执行；报告的工作区明文要求"never mutate the target directly from diagnose"。CLI 永远不会"见错误即自动修"。
 
 | 参数 | 说明 |
 |---|---|
@@ -320,6 +320,8 @@ diagnose image-search/test: 0 failing signal(s)
   report: .ops/runs/run-.../evidence/diagnose-report.md
   run record: .ops/runs/run-...
 ```
+
+**近期运行范围**　只选取与 `--env` 相同的 deploy、test、rollback 和 manifest 声明的自定义任务，合计最多三条，按完成时间从新到旧排列，未完成的排在末尾。其他环境、缺少环境字段或无法读取的记录不参与诊断，仍可通过 `runs list` 查阅。
 
 **输出怎么读**：第一行给出失败信号数——FAILED 的服务、不可达的依赖、最近失败的 deploy/test/rollback 运行，每条一行 `!`；`recent:` 行提示刚失败过的运行；`recalled` 行列出命中的经验（标注 verified/candidate）。退出码按严重度编码：`0` 采集干净，`1` 存在失败信号（脚本可据此告警），`2` 被策略拦截。**报告与 bundle 的位置和读法**：两者都在 run 记录的 `evidence/` 下（人读输出末尾直接给出 `report:` 路径）。先读 `diagnose-report.md`——症状、失败信号、系统事实、逐服务探测与日志尾（每通道 50 行）、依赖、近期运行、召回经验，末尾是假设工作区，提示"只基于上述证据形成假设并逐条验证"；需要完整结构化数据（如让脚本消费）再读同目录的 `diagnose-bundle.yaml`。示例里症状给了但 0 失败信号，报告会注明"所有服务当前健康——症状可能是瞬时或历史状态"，并把注意力引向近期运行与日志尾。
 

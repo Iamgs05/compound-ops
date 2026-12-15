@@ -18,7 +18,7 @@ from compoundops.health.checker import check_service, memory_probes
 from compoundops.health.probes import fact_commands, log_tail
 from compoundops.models.execution import ExecStatus
 from compoundops.models.manifest import Manifest, ServiceSpec, service_scope, target_platform
-from compoundops.run.query import load_runs
+from compoundops.run.query import filter_runs, load_runs
 from compoundops.run.recorder import RunRecorder
 from compoundops.workflow.base import elide, full_evidence_text
 
@@ -172,7 +172,7 @@ def collect_evidence(
             bundle.dependencies.append(
                 {"name": dep.name, "status": "PASS", "detail": "declared without check"})
 
-    bundle.recent_runs = _recent_runs(manifest.root, set(manifest.tasks))
+    bundle.recent_runs = _recent_runs(manifest.root, set(manifest.tasks), env_name=env_name)
     return bundle
 
 
@@ -231,10 +231,11 @@ def _probe_service(svc: ServiceSpec, executor: Executor,
     return entry
 
 
-def _recent_runs(root: Path, extra_tasks: set[str]) -> list[dict]:
+def _recent_runs(root: Path, extra_tasks: set[str], *, env_name: str) -> list[dict]:
     """Latest deploy/test/rollback runs plus the project's declared tasks."""
     tasks = _RECENT_RUN_TASKS | extra_tasks
-    runs = [r for r in load_runs(root) if not r.unreadable and r.task in tasks]
+    history = filter_runs(load_runs(root), env=env_name)
+    runs = [r for r in history if not r.unreadable and r.task in tasks]
     # load_runs orders by start time. Here the most recent completion comes
     # first, with unfinished runs last and stable ID order for ties.
     runs.sort(key=lambda r: r.id)
