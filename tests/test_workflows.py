@@ -446,3 +446,38 @@ rollback: {command: ./r.sh}
         assert entry["status"] == "SKIPPED"
         assert ("not scoped to environment 'west'"
                 in entry["checks"][0]["detail"])
+
+
+@pytest.mark.parametrize("status,reason", [
+    ("failed", "No such file or directory"),
+    ("error", "blocked by READ-mode safety"),
+    ("timeout", ""),
+])
+def test_unavailable_log_degrades_verify(tmp_project, status, reason):
+    from compoundops.models.execution import ExecStatus
+
+    class MissingLog(FakeExecutor):
+        def run(self, command, **kwargs):
+            result = super().run(command, **kwargs)
+            if command.startswith("tail "):
+                result.status = ExecStatus(status)
+                result.exit_code = 1 if status == "failed" else None
+                result.stderr = reason
+            return result
+
+    ex = MissingLog(script={"df -h .": (0, "Filesystem Use%\ndisk 60%")})
+    result = run_verify(make_ctx(tmp_project, "verify", SafetyMode.read, executor=ex))
+    assert result.payload["status"] == "DEGRADED" and result.exit_code == 0
+    finding, = result.payload["log_findings"]
+    assert finding["channel"] == "path logs/api.log"
+    assert "log unavailable" in result.human_text()
+    assert (reason or "timeout") in finding["lines"][0]
+
+
+def test_unavailable_log_keeps_errors_and_failed_service(tmp_project):
+    ex = FakeExecutor(policy=lambda cmd: (1, "ERROR partial", "denied")
+                      if cmd.startswith("tail ") else int("8000" in cmd))
+    result = run_verify(make_ctx(tmp_project, "verify", SafetyMode.read, executor=ex))
+    assert result.payload["status"] == "FAILED" and result.exit_code == 1
+    assert result.payload["log_findings"][0]["lines"] == [
+        "log unavailable: denied", "ERROR partial"]

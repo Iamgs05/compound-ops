@@ -60,6 +60,10 @@ class DiagnoseBundle:
         signals = [f"fact {name} failed to run" for name in self.facts_failed]
         signals += [f"service {s['name']} unhealthy ({s['status']})"
                    for s in self.services if s["status"] == "FAILED"]
+        signals += [f"service {svc['name']} log channel {i} unavailable"
+                    for svc in self.services
+                    for i, log in enumerate(svc.get("logs", []), start=1)
+                    if log.get("available") is False]
         signals += [f"dependency {d['name']} unreachable"
                     for d in self.dependencies
                     if d.get("status") == "FAIL"]
@@ -218,7 +222,7 @@ def _probe_service(svc: ServiceSpec, executor: Executor,
         if recorder:
             output = recorder.redact(output)
         tail = _bounded(output, 4000, f"logs/{svc.name}-{channel}.txt", recorder)
-        entry["logs"].append({**source, "tail": tail or "(no output / unreadable)"})
+        entry["logs"].append({**source, "available": result.ok, "tail": tail or "(no output)"})
     return entry
 
 

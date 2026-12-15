@@ -122,3 +122,24 @@ def test_other_env_failure_does_not_change_exit_code(tmp_path):
         assert "run-test" not in report and "run-test" not in proc.stdout
         assert ("run-dev" in report) == bool(expected)
         assert len(data["failing_signals"]) == expected
+
+
+def test_missing_log_is_a_collection_signal(tmp_path):
+    project = diagnose_project(tmp_path)
+    manifest = project / ".ops/project-ops.yaml"
+    manifest.write_text(manifest.read_text().replace("exit 1", "true"))
+    log = project / "logs/api.log"
+    log.unlink()
+    for content in (None, "", "ERROR old entry"):
+        if content is not None:
+            log.write_text(content)
+        proc = run_cli(["diagnose", "--service", "api", "--json"], project)
+        assert proc.returncode == (1 if content is None else 0), proc.stderr
+        payload = json.loads(proc.stdout)
+        assert payload["status"] == "successful"
+        data = payload["data"]
+        assert Path(data["bundle"]).exists()
+        assert data["services"][0]["status"] == "READY"
+        assert data["services"][0]["logs"][0]["available"] is (content is not None)
+        expected = ["service api log channel 1 unavailable"] if content is None else []
+        assert data["failing_signals"] == expected

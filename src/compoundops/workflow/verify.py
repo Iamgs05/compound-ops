@@ -9,7 +9,7 @@ from compoundops.health.probes import log_tail
 from compoundops.models.manifest import service_scope, target_platform
 from compoundops.models.run import RunStatus, RunStep
 from compoundops.safety.policy import check_workflow
-from compoundops.workflow.base import WorkflowContext, WorkflowResult
+from compoundops.workflow.base import WorkflowContext, WorkflowResult, log_output
 
 _ERROR_PATTERN = re.compile(r"error|fatal|traceback|exception|critical", re.IGNORECASE)
 
@@ -37,18 +37,21 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
                              service.logs.command))
         for label, cmd in channels:
             result = ctx.executor_for(service).run(cmd, timeout=30)
-            hits = [ln.strip()[:200]
-                    for ln in (result.stdout + "\n" + result.stderr).splitlines()
-                    if _ERROR_PATTERN.search(ln)][:5]
-            if not result.ok and target_platform(ctx.env, service.host) == "windows":
-                hits = ["log unavailable: " + (result.stderr.strip()[:200] or str(result.exit_code))]
+            output = ctx.recorder.redact(log_output(result))
+            hits = [ln.strip()[:200] for ln in output.splitlines() if _ERROR_PATTERN.search(ln)][:5]
+            if not result.ok:
+                reason = ctx.recorder.redact(result.stderr).strip()
+                if not reason:
+                    reason = (f"exit={result.exit_code}" if result.exit_code is not None
+                              else result.status.value)
+                hits.insert(0, "log unavailable: " + reason.splitlines()[0][:200])
             if hits:
                 findings.append({"service": service.name, "channel": label,
-                                 "lines": hits})
+                                 "available": result.ok, "lines": hits})
     ctx.recorder.add_step(RunStep("health", "successful",
                                   f"overall={report.overall}"))
     ctx.recorder.add_step(RunStep("logs", "successful",
-                                  f"{len(findings)} service(s) with error lines"))
+                                  f"{len(findings)} log channel(s) with findings"))
 
     status = report.overall
     if findings and status != "FAILED":
@@ -64,7 +67,8 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
     )
     human = [f"verify {ctx.manifest.project.name}/{ctx.env_name}: {status}"]
     for finding in findings:
-        human.append(f"  ! {finding['service']}: errors in {finding['channel']}")
+        issue = "errors in" if finding["available"] else "log unavailable for"
+        human.append(f"  ! {finding['service']}: {issue} {finding['channel']}")
     human.append(f"  run record: {ctx.recorder.run_dir}")
     return WorkflowResult(run_status, 1 if status == "FAILED" else 0,
                           ctx.recorder.redact_data(payload), human)

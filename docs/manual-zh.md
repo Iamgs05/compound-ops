@@ -175,6 +175,8 @@ verify image-search/test: DEGRADED
 
 **输出怎么读**：第一行给出总评（聚合规则同 health，另外日志命中时 READY/DEGRADED 降为 DEGRADED；只有 FAILED 才退出码 `1`）。示例里三个服务探测全部 READY，但关键日志扫描在 `logs/vector-search.log` 尾部命中了历史 FATAL 行——这正是 verify 的职责：把"进程在跑"与"日志在报错"分开呈现。`!` 行指明服务和命中的日志通道（`path <文件>` 或 ``command `<命令>` ``），据此决定是继续观察、翻 `evidence/verify.json` 里的 `log_findings`（每条含命中行原文），还是转入 diagnose 深挖。
 
+**采集失败**　从 v0.21.1 起，所有平台的日志文件读取失败、日志命令被拒或超时都会产生 `log unavailable` 提示，`log_findings` 对应条目的 `available` 为 false。此时总评为 DEGRADED（退出 0），已有 FAILED 保持不变。成功读取空文件不会触发告警。
+
 **产出证据**：`evidence/verify.json`——`status`、完整 health 报告与 `log_findings`（服务、通道、命中行）。
 
 ### `compoundops test`
@@ -320,6 +322,8 @@ diagnose image-search/test: 0 failing signal(s)
   report: .ops/runs/run-.../evidence/diagnose-report.md
   run record: .ops/runs/run-...
 ```
+
+**日志采集与退出码**　从 v0.21.1 起，`services[].logs[].available` 标记通道是否读取成功。读取失败会在 `failing_signals` 中列出服务与通道序号，diagnose 退出 1，服务自身的健康状态独立计算。依赖退出码的脚本应区分采集失败和服务故障。日志命令的两路输出都会保存，单纯出现错误关键词由 verify 判读。
 
 **近期运行范围**　只选取与 `--env` 相同的 deploy、test、rollback 和 manifest 声明的自定义任务，合计最多三条，按完成时间从新到旧排列，未完成的排在末尾。其他环境、缺少环境字段或无法读取的记录不参与诊断，仍可通过 `runs list` 查阅。
 
