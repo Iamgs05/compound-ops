@@ -145,7 +145,9 @@ health image-search/test: READY
 
 **SKIPPED 服务（v0.19.0 起）**：多拓扑项目里，不属于当前环境的服务（`environments` 未列出该环境，或其 `host` 角色不在该环境的 `hosts:` 表里）显示为 `SKIPPED — <原因>`，不参与 overall 评定——一套 manifest 描述多套部署拓扑时，health 反映的是所选拓扑自身的健康。`diagnose --service` 指定不在范围内的服务返回配置错误（退出码 3）；`inspect` 的 services 列表同样带 SKIPPED 条目与原因；diagnose 报告末尾有「Out-of-scope services (not probed)」一节。
 
-**输出怎么读**：总评聚合规则——任一服务 FAILED 即 `FAILED`（退出码 `1`）；否则任一依赖不可达、任一服务 DEGRADED 或出现告警则为 `DEGRADED`（退出码 `0`）；全绿才是 `READY`。每个服务一行 `名字: 状态 — 探测详情`；`!` 行是两类告警：`! dependency <名>: <详情>` 与 `! disk usage 91% on . (threshold 85%)`——后者是默认磁盘水位规则（`df -h .` 超过 85%），可用 manifest 的 `resources.disk` 按路径定向配置阈值，见第 8 章 FAQ。
+**输出怎么读**：总评聚合规则——任一服务 FAILED 即 `FAILED`（退出码 `1`）；否则任一依赖不可达、任一服务 DEGRADED 或出现告警则为 `DEGRADED`（退出码 `0`）；全绿才是 `READY`。每个服务一行 `名字: 状态 — 探测详情`；`!` 行是两类告警：`! dependency <名>: <详情>` 与 `! disk usage 91% on . (threshold 85%)`——后者是默认磁盘水位规则（`df -h .` 达到 85%），可用 manifest 的 `resources.disk` 按路径定向配置阈值，见第 8 章 FAQ。
+
+**磁盘数据缺失**　默认路径和显式配置的路径均参与检查。探测失败或输出无法解析时，`health` 和 `verify` 至少为 DEGRADED，服务失败仍优先判为 FAILED。
 
 **产出证据**：`evidence/health.json`——overall、逐服务 checks、依赖、`resources`（磁盘水位）与 `warnings` 的完整报告。
 
@@ -1010,7 +1012,7 @@ resources:
       warn_percent: 85         # int，默认 85
 ```
 
-health / inspect 对每条规则执行 `df -h <path>`，使用率达到阈值即产生 `disk usage N% on <path> (threshold M%)` 告警（结果 DEGRADED，不是 FAILED）。完全不声明 `resources` 时退化为一条默认规则：工作目录 `df -h .` @ 85%。`warn_percent` > 100 永远不会触发（df 最高只能报告 100%）——`validate` 会对此给出 `warning:` 提示；恰好 100 时磁盘真正占满仍会触发告警。`warn_percent` <= 0 则总是触发，每次 health 检查都报一条告警——`validate` 同样给出 `warning:` 提示。
+health / verify 在 POSIX 目标上对每条规则执行 `df -h <path>`，使用率达到阈值即产生 `disk usage N% on <path> (threshold M%)` 告警（结果 DEGRADED，不是 FAILED）。完全不声明 `resources` 时退化为一条默认规则：工作目录 `df -h .` @ 85%。`warn_percent` > 100 永远不会触发（df 最高只能报告 100%）——`validate` 会对此给出 `warning:` 提示；恰好 100 时磁盘真正占满仍会触发告警。`warn_percent` <= 0 则总是触发，每次 health 检查都报一条告警——`validate` 同样给出 `warning:` 提示。
 
 `diagnose.facts`——声明的只读事实进诊断报告：
 
@@ -1297,6 +1299,8 @@ error: invalid manifest /.../my-app/.ops/project-ops.yaml (3 issue(s)):
 ### 4. 总评 DEGRADED 但服务全部正常——磁盘水位告警
 
 症状：`health` / `verify` 总评 DEGRADED（退出码 `0`），逐服务全部 READY，`!` 行是磁盘告警：`! disk usage 91% on . (threshold 85%)`。
+
+若提示 `disk usage unavailable on <path>`，先检查目标路径是否存在、挂载是否正常、执行账号能否读取磁盘信息。该路径的 `percent` 为 null，`disk_percent` 仅取其他有效测量值的最大值，全部不可用时为 null。可从 `health --json` 的 `data.warnings` 或 `verify --json` 的 `data.health.warnings` 查看细节。
 
 原因：DEGRADED 不只看服务——依赖不可达与磁盘水位告警同样降级。不声明 `resources` 时只有一条默认规则：`df -h .` @ 85%——`.` 是命令执行位置所在的文件系统（local 环境即项目根；`type: ssh` 环境是 `env.workdir` 所在盘）。跳板机或共享 home 分区占用高时，与服务无关的文件系统超线也会把总评拉成 DEGRADED。
 

@@ -67,8 +67,8 @@ class TestProbes:
 
 
 class TestAggregation:
-    def test_all_pass_overall_ready(self, tmp_project):
-        report = check_health(load_manifest(tmp_project), "dev", FakeExecutor())
+    def test_all_pass_overall_ready(self, tmp_project, healthy_disk):
+        report = check_health(load_manifest(tmp_project), "dev", FakeExecutor(script=healthy_disk))
         assert report.overall == "READY"
         assert all(s.status == "READY" for s in report.services)
 
@@ -79,14 +79,14 @@ class TestAggregation:
         assert report.service("frontend").status == "READY"
         assert report.overall == "FAILED"
 
-    def test_dependency_failure_degrades_not_fails(self, tmp_project):
-        ex = FakeExecutor(policy=lambda c: 1 if "mysqladmin" in c else 0)
+    def test_dependency_failure_degrades_not_fails(self, tmp_project, healthy_disk):
+        ex = FakeExecutor(script=healthy_disk, policy=lambda c: 1 if "mysqladmin" in c else 0)
         report = check_health(load_manifest(tmp_project), "dev", ex)
         assert report.overall == "DEGRADED"
         assert all(s.status == "READY" for s in report.services)
 
-    def test_report_serializes(self, tmp_project):
-        report = check_health(load_manifest(tmp_project), "dev", FakeExecutor())
+    def test_report_serializes(self, tmp_project, healthy_disk):
+        report = check_health(load_manifest(tmp_project), "dev", FakeExecutor(script=healthy_disk))
         d = report.to_dict()
         assert d["overall"] == "READY"
         assert {s["name"] for s in d["services"]} == {"api", "vector-search", "frontend"}
@@ -178,9 +178,9 @@ class TestEnvironmentScopedServices:
         from test_manifest import SCOPED_MANIFEST, write_manifest
         return write_manifest(tmp_path, SCOPED_MANIFEST)
 
-    def test_second_topology_env_skips_foreign_services(self, scoped_project):
+    def test_second_topology_env_skips_foreign_services(self, scoped_project, healthy_disk):
         report = check_health(load_manifest(scoped_project), "site-b",
-                              FakeExecutor())
+                              FakeExecutor(script=healthy_disk))
         statuses = {s.name: s.status for s in report.services}
         assert statuses == {"web": "SKIPPED", "extract": "SKIPPED",
                             "ingest": "READY", "shared-api": "READY"}
@@ -201,9 +201,9 @@ class TestEnvironmentScopedServices:
         assert ("not scoped to environment 'lab'"
                 in report.service("shared-api").checks[0].detail)
 
-    def test_first_topology_unchanged(self, scoped_project):
+    def test_first_topology_unchanged(self, scoped_project, healthy_disk):
         report = check_health(load_manifest(scoped_project), "cluster-a",
-                              FakeExecutor())
+                              FakeExecutor(script=healthy_disk))
         statuses = {s.name: s.status for s in report.services}
         # cluster-a owns web/extract; ingest belongs to the site-b topology
         assert statuses == {"web": "READY", "extract": "READY",
@@ -215,3 +215,23 @@ class TestEnvironmentScopedServices:
         # hosts table -> legacy fallback, still probed (no regression)
         report = check_health(load_manifest(tmp_project), "dev", FakeExecutor())
         assert report.service("vector-search").status == "READY"
+
+
+@pytest.mark.parametrize("response", [(1, "", "missing"), (0, ""), (0, "unknown")])
+def test_unavailable_disk_degrades_health(tmp_project, response):
+    ex = FakeExecutor(script={"df -h .": response})
+    report = check_health(load_manifest(tmp_project), "dev", ex)
+    assert report.overall == "DEGRADED"
+    assert report.resources["disk_percent"] is None
+    assert report.warnings == ["disk usage unavailable on ."]
+
+
+def test_unavailable_disk_preserves_other_measurements(tmp_project):
+    with (tmp_project / ".ops/project-ops.yaml").open("a") as manifest:
+        manifest.write("resources: {disk: [{path: /missing}, {path: /data}]}\n")
+    ex = FakeExecutor(script={"df -h /missing": 1,
+                              "df -h /data": (0, DF_90.replace("90%", "60%"))})
+    report = check_health(load_manifest(tmp_project), "dev", ex)
+    assert report.resources["disk_percent"] == 60
+    assert report.warnings == ["disk usage unavailable on /missing"]
+    assert report.overall == "DEGRADED"

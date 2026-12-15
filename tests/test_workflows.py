@@ -113,8 +113,9 @@ class TestTestWorkflow:
 
 
 class TestVerify:
-    def test_healthy_environment_is_ready(self, tmp_project):
-        ctx = make_ctx(tmp_project, "verify", SafetyMode.read)
+    def test_healthy_environment_is_ready(self, tmp_project, healthy_disk):
+        ctx = make_ctx(tmp_project, "verify", SafetyMode.read,
+                       executor=FakeExecutor(script=healthy_disk))
         result = run_verify(ctx)
         assert result.payload["status"] == "READY"
         assert result.exit_code == 0
@@ -126,9 +127,9 @@ class TestVerify:
         assert result.payload["status"] == "FAILED"
         assert result.exit_code == 1
 
-    def test_error_logs_degrade_service(self, tmp_project):
+    def test_error_logs_degrade_service(self, tmp_project, healthy_disk):
         ex = FakeExecutor(
-            policy=lambda c: (0, "Traceback (most recent call last): boom")
+            script=healthy_disk, policy=lambda c: (0, "Traceback (most recent call last): boom")
             if c.startswith("tail") else 0
         )
         ctx = make_ctx(tmp_project, "verify", SafetyMode.read, executor=ex)
@@ -137,14 +138,14 @@ class TestVerify:
         assert result.payload["log_findings"]
         assert any(f["service"] == "api" for f in result.payload["log_findings"])
 
-    def test_log_command_channel_scanned_for_errors(self, tmp_path):
+    def test_log_command_channel_scanned_for_errors(self, tmp_path, healthy_disk):
         ops = tmp_path / ".ops"
         ops.mkdir()
         (ops / "project-ops.yaml").write_text(
             "project: {name: d}\nenvironments: {dev: {type: local}}\n"
             "services:\n  web:\n    type: process\n    logs:\n"
             "      command: docker logs --tail 50 web\n")
-        ex = FakeExecutor(policy=lambda c: (0, "Traceback (most recent call last): boom")
+        ex = FakeExecutor(script=healthy_disk, policy=lambda c: (0, "Traceback (most recent call last): boom")
                           if c.startswith("docker logs") else 0)
         ctx = make_ctx(tmp_path, "verify", SafetyMode.read, executor=ex)
         result = run_verify(ctx)
@@ -153,7 +154,7 @@ class TestVerify:
         assert finding["service"] == "web"
         assert "docker logs" in finding["channel"]
 
-    def test_log_command_stderr_scanned_for_errors(self, tmp_path):
+    def test_log_command_stderr_scanned_for_errors(self, tmp_path, healthy_disk):
         ops = tmp_path / ".ops"
         ops.mkdir()
         (ops / "project-ops.yaml").write_text(
@@ -161,6 +162,7 @@ class TestVerify:
             "services:\n  web:\n    type: process\n    logs:\n"
             "      command: docker logs --tail 50 web\n")
         ex = FakeExecutor(script={
+            **healthy_disk,
             "docker logs --tail 50 web": (0, "", "Traceback (most recent call last): boom")})
         ctx = make_ctx(tmp_path, "verify", SafetyMode.read, executor=ex)
         result = run_verify(ctx)
@@ -428,8 +430,8 @@ rollback: {command: ./r.sh}
         (ops / "project-ops.yaml").write_text(self.SCOPE_LOGS_MANIFEST)
         return tmp_path
 
-    def test_verify_skips_out_of_scope_log_scan(self, scoped_logs_project):
-        ex = FakeExecutor(policy=lambda c: (0, "ERROR boom line")
+    def test_verify_skips_out_of_scope_log_scan(self, scoped_logs_project, healthy_disk):
+        ex = FakeExecutor(script=healthy_disk, policy=lambda c: (0, "ERROR boom line")
                           if c.startswith("tail") else 0)
         ctx = make_ctx(scoped_logs_project, "verify", SafetyMode.read,
                        env_name="west", executor=ex)
@@ -481,3 +483,11 @@ def test_unavailable_log_keeps_errors_and_failed_service(tmp_project):
     assert result.payload["status"] == "FAILED" and result.exit_code == 1
     assert result.payload["log_findings"][0]["lines"] == [
         "log unavailable: denied", "ERROR partial"]
+
+
+@pytest.mark.parametrize("workflow,key", [(run_health, "overall"), (run_verify, "status")])
+def test_unavailable_disk_returns_degraded_with_exit_zero(tmp_project, workflow, key):
+    ex = FakeExecutor(script={"df -h .": (1, "", "missing")})
+    task = "health" if workflow is run_health else "verify"
+    result = workflow(make_ctx(tmp_project, task, SafetyMode.read, executor=ex))
+    assert result.payload[key] == "DEGRADED" and result.exit_code == 0

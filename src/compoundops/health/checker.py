@@ -141,7 +141,7 @@ def check_health(
     for rule in _disk_rules(manifest):
         result = executor.run(disk_command(rule.path, platform), timeout=30)
         percent = disk_percent(result.stdout, platform) if result.ok else None
-        if percent is None and platform == "windows":
+        if percent is None:
             warnings.append(f"disk usage unavailable on {rule.path}")
         disk_paths.append({"path": rule.path, "percent": percent,
                            "warn_percent": rule.warn_percent})

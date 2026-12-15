@@ -96,3 +96,10 @@ def doc_test_env(repo: Path, home: Path) -> dict[str, str]:
         "PYTHONPATH": str(repo / "src"),
         "COMPOUNDOPS": f"{sys.executable} -m compoundops",
     }
+
+
+@pytest.fixture
+def healthy_disk():
+    """Script a measurable default disk for tests isolating other probes."""
+    return {"df -h .": (0, "Filesystem Size Used Avail Use% Mounted on\n"
+                           "/dev/sda1 100G 60G 40G 60% /\n")}
