@@ -74,6 +74,13 @@ def gate_protected_apply(ctx: "WorkflowContext", *, task: str,
     return True, "", approvals
 
 
+def log_output(result: CommandResult) -> str:
+    """Preserve both streams without guessing their interleaving."""
+    if result.stdout and result.stderr:
+        return f"{result.stdout}\n--- stderr ---\n{result.stderr}"
+    return result.stdout or result.stderr
+
+
 def record_action_output(recorder: RunRecorder, stem: str, result: CommandResult) -> str:
     """Write a manifest action's full output as evidence/<stem>-output.txt.
 

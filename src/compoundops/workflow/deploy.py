@@ -17,7 +17,7 @@ from compoundops.safety.policy import check_approval, check_workflow
 from compoundops.run.approvals import plan_digest
 from compoundops.workflow.base import (
     WorkflowContext, WorkflowResult, full_evidence_text,
-    gate_protected_apply, record_action_output,
+    gate_protected_apply, log_output, record_action_output,
 )
 
 
@@ -310,14 +310,13 @@ def _collect_service_logs(ctx: WorkflowContext) -> list[str]:
             continue
         executor = ctx.executor_for(svc)  # collect from the service's host
         parts: list[str] = []
+        channels = [log_tail(p, target_platform(ctx.env, svc.host)) for p in svc.logs.paths]
         if svc.logs.command:
-            result = executor.run(svc.logs.command, timeout=30)
-            parts.append(f"$ {svc.logs.command}\n"
-                         f"{result.stdout or result.stderr or '(no output)'}")
-        for path in svc.logs.paths:
-            cmd = log_tail(path, target_platform(ctx.env, svc.host))
+            channels.append(svc.logs.command)
+        for cmd in channels:
             result = executor.run(cmd, timeout=30)
-            parts.append(f"$ {cmd}\n{result.stdout or '(no output)'}")
+            output = ctx.recorder.redact(log_output(result))
+            parts.append(f"$ {cmd}\n{output or '(no output)'}")
         if parts:
             name = f"service-{svc.name}-logs.txt"
             ctx.recorder.add_evidence(name, full_evidence_text("\n\n".join(parts)))

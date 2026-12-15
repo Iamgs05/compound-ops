@@ -51,8 +51,9 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
         + (f": {', '.join(recalled_ids)}" if recalled_ids else ""),
     ))
     report = render_report(bundle)
+    payload = ctx.recorder.redact_data(bundle.to_dict())
     bundle_path = ctx.recorder.add_evidence(
-        "diagnose-bundle.yaml", yaml.safe_dump(bundle.to_dict(), sort_keys=False,
+        "diagnose-bundle.yaml", yaml.safe_dump(payload, sort_keys=False,
                                                allow_unicode=True))
     report_path = ctx.recorder.add_evidence("diagnose-report.md", report)
     failing = bundle.failing_signals
@@ -71,7 +72,6 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
                    "(see diagnose-report.md)",
         recalled=recalled_ids,
     )
-    payload = bundle.to_dict()
     payload["report"] = str(report_path)
     payload["bundle"] = str(bundle_path)
     human = [f"diagnose {ctx.manifest.project.name}/{ctx.env_name}: "

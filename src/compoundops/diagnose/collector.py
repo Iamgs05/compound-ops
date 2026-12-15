@@ -20,7 +20,7 @@ from compoundops.models.execution import ExecStatus
 from compoundops.models.manifest import Manifest, ServiceSpec, service_scope, target_platform
 from compoundops.run.query import filter_runs, load_runs
 from compoundops.run.recorder import RunRecorder
-from compoundops.workflow.base import elide, full_evidence_text
+from compoundops.workflow.base import elide, full_evidence_text, log_output
 
 _RECENT_RUN_TASKS = {"deploy", "test", "rollback"}
 _RECENT_RUN_LIMIT = 3
@@ -204,30 +204,21 @@ def _probe_service(svc: ServiceSpec, executor: Executor,
     health = check_service(svc, executor, platform=platform)
     entry = health.to_dict()
     entry["logs"] = []
-    channel = 0
-    if svc.logs:
-        if svc.logs.command:
-            channel += 1
-            result = executor.run(svc.logs.command, timeout=30)
-            if result.ok:
-                output = result.stdout or result.stderr or ""
-                tail = (_bounded(output, 4000, f"logs/{svc.name}-{channel}.txt",
-                                 recorder)
-                        if output else "(no output / unreadable)")
-            else:
-                reason = (result.stderr.strip().splitlines()[0][:120]
-                          if result.stderr.strip() else f"exit={result.exit_code}")
-                tail = f"(no output: {reason})"
-            entry["logs"].append({"command": svc.logs.command, "tail": tail})
-        for path in svc.logs.paths:
-            channel += 1
-            result = executor.run(log_tail(path, platform), timeout=30)
-            entry["logs"].append({
-                "path": path,
-                "tail": _bounded(result.stdout or result.stderr, 4000,
-                                 f"logs/{svc.name}-{channel}.txt", recorder)
-                        or "(no output / unreadable)",
-            })
+    if not svc.logs:
+        return entry
+    channels = [({"path": p}, log_tail(p, platform)) for p in svc.logs.paths]
+    if svc.logs.command:
+        channels.append(({"command": svc.logs.command}, svc.logs.command))
+    for channel, (source, cmd) in enumerate(channels, start=1):
+        result = executor.run(cmd, timeout=30)
+        output = log_output(result)
+        if not result.ok and not result.stdout:
+            reason = output.strip() or f"exit={result.exit_code}"
+            output = f"(no output: {reason})"
+        if recorder:
+            output = recorder.redact(output)
+        tail = _bounded(output, 4000, f"logs/{svc.name}-{channel}.txt", recorder)
+        entry["logs"].append({**source, "tail": tail or "(no output / unreadable)"})
     return entry
 
 

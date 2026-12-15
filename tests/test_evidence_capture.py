@@ -15,6 +15,8 @@ output's evidence file.
 import json
 from pathlib import Path
 
+import pytest
+
 from compoundops.executor.fake import FakeExecutor
 from compoundops.manifest.loader import load_manifest
 from compoundops.models.execution import CommandResult, ExecStatus
@@ -139,6 +141,35 @@ class TestDiagnoseLogTails:
             "      command: docker logs --tail 200 web\n")
         return tmp_path
 
+    @pytest.mark.parametrize("code", [0, 1])
+    @pytest.mark.parametrize("channel", ["command", "path"])
+    def test_both_log_streams_survive(self, tmp_path, tmp_project, code, channel):
+        project = self._log_project(tmp_path) if channel == "command" else tmp_project
+        cmd = "docker logs --tail 200 web" if channel == "command" else "tail -n 50 logs/api.log"
+        ex = FakeExecutor(script={cmd: (code, "app up", "ERROR stream-2")})
+        ctx = make_ctx(project, "diagnose", SafetyMode.read, executor=ex)
+        result = run_diagnose(ctx)
+        names = _collect_service_logs(ctx)
+        for text in (result.payload["services"][0]["logs"][0]["tail"],
+                     (ctx.recorder.run_dir / "evidence" / names[0]).read_text()):
+            assert "app up\n--- stderr ---\nERROR stream-2" in text
+
+    def test_long_mixed_log_has_full_evidence(self, tmp_path):
+        project = self._log_project(tmp_path)
+        marker = "private-demo-value"
+        ex = FakeExecutor(script={"docker logs --tail 200 web":
+                                  (0, "app up", marker + "x" * 4100 + "end of stderr")})
+        ctx = make_ctx(project, "diagnose", SafetyMode.read, executor=ex)
+        ctx.recorder.secret_values = [marker]
+        result = run_diagnose(ctx)
+        tail = result.payload["services"][0]["logs"][0]["tail"]
+        assert "evidence/logs/web-1.txt" in tail
+        full = (ctx.recorder.run_dir / "evidence/logs/web-1.txt").read_text()
+        assert full.endswith("end of stderr")
+        for text in (full, json.dumps(result.payload), Path(result.payload["bundle"]).read_text(),
+                     Path(result.payload["report"]).read_text()):
+            assert marker not in text and "REDACTED" in text
+
     def test_long_log_tail_full_output_saved_with_pointer(self, tmp_path):
         project = self._log_project(tmp_path)
         body = "\n".join(
@@ -196,3 +227,9 @@ class TestDeployLogScopeFiltering:
         ctx = make_ctx(tmp_path, "deploy", SafetyMode.read,
                        env_name="west", executor=ex)
         assert _collect_service_logs(ctx) == []
+
+
+@pytest.mark.parametrize("stdout,stderr", [("out", ""), ("", "err"), ("", "")])
+def test_log_output_preserves_single_or_empty_streams(stdout, stderr):
+    from compoundops.workflow.base import log_output
+    assert log_output(_result(stdout, stderr)) == stdout + stderr
