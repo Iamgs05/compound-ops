@@ -420,3 +420,14 @@ class TestQueryHardening:
         assert set(deleted) == {"run-a", "run-c"}
         assert (runs_dir / "run-b").exists()
         assert not (runs_dir / "run-a").exists()
+
+
+def test_malformed_run_fields_are_unreadable(tmp_path):
+    runs_dir = tmp_path / ".ops/runs"
+    for field in ("problems", "recalled_experiences", "artifacts", "approvals"):
+        for i, bad in enumerate((1, "ab", {})):
+            write_run(runs_dir, f"run-{field}-{i}", **{field: bad})
+    write_run(runs_dir, "run-naive", finished_at="2026-12-15T12:00:00")
+    write_run(runs_dir, "run-valid", problems=None, approvals=None)
+    readable = [r.id for r in load_runs(tmp_path) if not r.unreadable]
+    assert readable == ["run-valid"]

@@ -105,8 +105,12 @@ def _load_one(run_dir: Path) -> RunSummary:
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
     if not isinstance(data, dict):
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
-    if data.get("started_at") and _parse_dt(data.get("started_at")) is None:
-        return RunSummary(id=run_id, dir=run_dir, unreadable=True)
+    for key in ("started_at", "finished_at"):
+        if data.get(key) is not None and _parse_dt(data[key]) is None:
+            return RunSummary(id=run_id, dir=run_dir, unreadable=True)
+    for key in ("problems", "recalled_experiences", "artifacts", "approvals"):
+        if data.get(key) is not None and not isinstance(data[key], list):
+            return RunSummary(id=run_id, dir=run_dir, unreadable=True)
     return RunSummary(
         id=str(data.get("id") or run_id),
         project=str(data.get("project") or ""),

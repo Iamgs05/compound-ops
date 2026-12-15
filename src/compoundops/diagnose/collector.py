@@ -13,13 +13,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-import yaml
-
 from compoundops.executor.base import Executor
 from compoundops.health.checker import check_service, memory_probes
 from compoundops.health.probes import fact_commands, log_tail
 from compoundops.models.execution import ExecStatus
 from compoundops.models.manifest import Manifest, ServiceSpec, service_scope, target_platform
+from compoundops.run.query import load_runs
 from compoundops.run.recorder import RunRecorder
 from compoundops.workflow.base import elide, full_evidence_text
 
@@ -234,25 +233,17 @@ def _probe_service(svc: ServiceSpec, executor: Executor,
 
 def _recent_runs(root: Path, extra_tasks: set[str]) -> list[dict]:
     """Latest deploy/test/rollback runs plus the project's declared tasks."""
-    runs: list[dict] = []
-    runs_dir = root / ".ops" / "runs"
-    if not runs_dir.is_dir():
-        return runs
-    for run_yaml in sorted(runs_dir.glob("run-*/run.yaml")):
-        try:
-            data = yaml.safe_load(run_yaml.read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError:
-            continue
-        if data.get("task") in _RECENT_RUN_TASKS | extra_tasks:
-            runs.append({
-                "id": data.get("id"),
-                "task": data.get("task"),
-                "status": data.get("status"),
-                "finished_at": data.get("finished_at"),
-                "problems": data.get("problems") or [],
-            })
-    runs.sort(key=lambda r: str(r.get("finished_at") or ""), reverse=True)
-    return runs[:_RECENT_RUN_LIMIT]
+    tasks = _RECENT_RUN_TASKS | extra_tasks
+    runs = [r for r in load_runs(root) if not r.unreadable and r.task in tasks]
+    # load_runs orders by start time. Here the most recent completion comes
+    # first, with unfinished runs last and stable ID order for ties.
+    runs.sort(key=lambda r: r.id)
+    runs.sort(key=lambda r: (r.finished_at is not None, r.finished_at_dt), reverse=True)
+    return [
+        {"id": r.id, "task": r.task, "status": r.status,
+         "finished_at": r.finished_at, "problems": r.problems}
+        for r in runs[:_RECENT_RUN_LIMIT]
+    ]
 
 
 def render_report(bundle: DiagnoseBundle) -> str:

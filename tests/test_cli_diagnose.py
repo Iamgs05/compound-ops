@@ -87,3 +87,22 @@ class TestDiagnoseCLI:
         assert payload["data"]["status"] == "candidate"
         exp_file = Path(payload["data"]["path"])
         assert "api is down" in exp_file.read_text() or "FAILED" in exp_file.read_text()
+
+
+def test_diagnose_survives_unreadable_history(tmp_path):
+    from test_runs_query import write_run
+
+    project = diagnose_project(tmp_path)
+    runs = project / ".ops/runs"
+    write_run(runs, "run-valid", environment="dev")
+    write_run(runs, "run-malformed", environment="dev", problems=1)
+    for name, content in (("run-list", b"- invalid"), ("run-binary", b"\xff")):
+        (write_run(runs, name) / "run.yaml").write_bytes(content)
+
+    proc = run_cli(["diagnose", "--service", "worker", "--json"], project)
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert [r["id"] for r in payload["data"]["recent_runs"]] == ["run-valid"]
+    assert Path(payload["data"]["report"]).exists()
+    assert (Path(payload["run"]) / "summary.md").exists()
+    assert (Path(payload["run"]) / "status").read_text().strip() == "successful"
