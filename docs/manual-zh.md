@@ -1,6 +1,6 @@
 # CompoundOps 使用与操作手册
 
-> **版本声明**：本手册对应 CompoundOps **v0.21.1**。本手册命令与行为以仓库源码为准，用 `compoundops --version` 核对本地版本。
+> **版本声明**：本手册对应 CompoundOps **v0.21.2**。本手册命令与行为以仓库源码为准，用 `compoundops --version` 核对本地版本。
 
 **贡献者约定**
 
@@ -22,7 +22,7 @@
 
 ### 手册用法
 
-本手册对应 CompoundOps **v0.21.1**。命令与行为以仓库源码为准；拿不准时用 `$COMPOUNDOPS --version` 核对本地版本。
+本手册对应 CompoundOps **v0.21.2**。命令与行为以仓库源码为准；拿不准时用 `$COMPOUNDOPS --version` 核对本地版本。
 
 手册中的 `$COMPOUNDOPS` 是调用占位符：已把 `compoundops` 装上 PATH 的读者可直接把它替换为 `compoundops`。除非另有说明，示例命令都假设当前目录（cwd）在目标项目的根目录——本手册统一使用仓库自带的示例项目 `examples/image-search`。
 
@@ -67,7 +67,7 @@
 
 本手册不复制安装命令——`pip install` / `git clone` / `skill-install` 这类命令本就不可进文档示例会话。安装（CLI 的 git tag 直装与 wheel 备用两种方式）与三端 skill 安装（用户级 `--host all` 一次装全、`--project` 随项目仓库分发）的权威步骤见 [quickstart-zh.md](quickstart-zh.md) §1。
 
-装好后用 `$COMPOUNDOPS --version` 核对版本——本手册对应 **v0.21.1**（封面版本声明）；该命令的运行示例是第 3 章开头的示例块（第 1 章总览亦提及），此处不重复。从仓库源码（未 pip 安装）运行时，让 `$COMPOUNDOPS` 指向仓库解释器，方法见 quickstart §1 的"验证安装"。
+装好后用 `$COMPOUNDOPS --version` 核对版本——本手册对应 **v0.21.2**（封面版本声明）；该命令的运行示例是第 3 章开头的示例块（第 1 章总览亦提及），此处不重复。从仓库源码（未 pip 安装）运行时，让 `$COMPOUNDOPS` 指向仓库解释器，方法见 quickstart §1 的"验证安装"。
 
 升级一句带过：发新版只打新 tag、不改写旧 tag，升级即**换新 tag 重装**——先更 CLI、再重装 skill、最后 `skill-check` 验证两端一致；命令与顺序见 quickstart 的"升级到新版本"一节，`skill-check` 的行为见第 7 章。怀疑文档行为与本机不符时，第一步永远是 `$COMPOUNDOPS --version` 自查（第 8 章 FAQ 第 7 条）。
 
@@ -177,7 +177,7 @@ verify image-search/test: DEGRADED
 
 **输出怎么读**：第一行给出总评（聚合规则同 health，另外日志命中时 READY/DEGRADED 降为 DEGRADED；只有 FAILED 才退出码 `1`）。示例里三个服务探测全部 READY，但关键日志扫描在 `logs/vector-search.log` 尾部命中了历史 FATAL 行——这正是 verify 的职责：把"进程在跑"与"日志在报错"分开呈现。`!` 行指明服务和命中的日志通道（`path <文件>` 或 ``command `<命令>` ``），据此决定是继续观察、翻 `evidence/verify.json` 里的 `log_findings`（每条含命中行原文），还是转入 diagnose 深挖。
 
-**采集失败**　从 v0.21.1 起，所有平台的日志文件读取失败、日志命令被拒或超时都会产生 `log unavailable` 提示，`log_findings` 对应条目的 `available` 为 false。此时总评为 DEGRADED（退出 0），已有 FAILED 保持不变。成功读取空文件不会触发告警。
+**采集失败**　从 v0.21.2 起，所有平台的日志文件读取失败、日志命令被拒或超时都会产生 `log unavailable` 提示，`log_findings` 对应条目的 `available` 为 false。此时总评为 DEGRADED（退出 0），已有 FAILED 保持不变。成功读取空文件不会触发告警。
 
 **产出证据**：`evidence/verify.json`——`status`、完整 health 报告与 `log_findings`（服务、通道、命中行）。
 
@@ -325,7 +325,7 @@ diagnose image-search/test: 0 failing signal(s)
   run record: .ops/runs/run-...
 ```
 
-**日志采集与退出码**　从 v0.21.1 起，`services[].logs[].available` 标记通道是否读取成功。读取失败会在 `failing_signals` 中列出服务与通道序号，diagnose 退出 1，服务自身的健康状态独立计算。依赖退出码的脚本应区分采集失败和服务故障。日志命令的两路输出都会保存，单纯出现错误关键词由 verify 判读。
+**日志采集与退出码**　从 v0.21.2 起，`services[].logs[].available` 标记通道是否读取成功。读取失败会在 `failing_signals` 中列出服务与通道序号，diagnose 退出 1，服务自身的健康状态独立计算。依赖退出码的脚本应区分采集失败和服务故障。日志命令的两路输出都会保存，单纯出现错误关键词由 verify 判读。
 
 **近期运行范围**　只选取与 `--env` 相同的 deploy、test、rollback 和 manifest 声明的自定义任务，合计最多三条，按完成时间从新到旧排列，未完成的排在末尾。其他环境、缺少环境字段或无法读取的记录不参与诊断，仍可通过 `runs list` 查阅。
 
