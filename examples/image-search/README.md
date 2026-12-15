@@ -22,8 +22,10 @@ sh demos/run-demo-c.sh   # experience reuse: incident -> lesson -> next deploy b
 sh demos/run-all.sh      # all three
 ```
 
-Each demo resets the environment first, so they are repeatable and
-order-independent.
+Running any demo script manually deletes and recreates the simulated
+environment. Save anything you need from `state/`, `logs/`, `.ops/runs/`
+and `.ops/knowledge/` before running it. The pytest demos use temporary
+copies and leave these directories untouched in your checkout.
 
 ## Demo C — the point of CompoundOps
 

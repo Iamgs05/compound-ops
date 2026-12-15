@@ -2,6 +2,7 @@
 from a fresh checkout of the example project."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,13 +15,41 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO_ROOT / "examples" / "image-search"
 
 
-def run_demo(name: str) -> subprocess.CompletedProcess:
+def copy_example(source: Path, target: Path) -> Path:
+    return shutil.copytree(
+        source, target,
+        ignore=shutil.ignore_patterns("state", "logs", "runs", "knowledge",
+                                      "__pycache__", ".venv"),
+    )
+
+
+@pytest.fixture
+def demo_project(tmp_path: Path) -> Path:
+    return copy_example(EXAMPLE, tmp_path / "image-search")
+
+
+def test_demo_preserves_source(tmp_path):
+    source = copy_example(EXAMPLE, tmp_path / "source")
+    markers = [source / sub / "marker" for sub in
+               ("state", "logs", ".ops/runs", ".ops/knowledge")]
+    for marker in markers:
+        marker.parent.mkdir(parents=True)
+        marker.write_bytes(b"keep")
+    project = copy_example(source, tmp_path / "copy")
+    assert not any((project / m.relative_to(source)).exists() for m in markers)
+    proc = run_demo(project, "demo-a")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert all(m.read_bytes() == b"keep" for m in markers)
+    assert (project / "state/deployed-version").exists()
+
+
+def run_demo(demo_project: Path, name: str) -> subprocess.CompletedProcess:
     # PYTHONPATH must be absolute: demo scripts cd into the example directory
     env = {**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")}
     env["COMPOUNDOPS"] = f"{sys.executable} -m compoundops"
     return subprocess.run(
-        ["sh", str(EXAMPLE / "demos" / f"run-{name}.sh")],
-        cwd=EXAMPLE, env=env, capture_output=True, text=True, timeout=300,
+        ["sh", str(demo_project / "demos" / f"run-{name}.sh")],
+        cwd=demo_project, env=env, capture_output=True, text=True, timeout=300,
     )
 
 
@@ -35,13 +64,13 @@ class TestExampleProject:
 class TestDemoA:
     """Deploy: test -> plan -> deploy -> health -> verify, plus prod gate."""
 
-    def test_runs_clean_and_deploys(self):
-        proc = run_demo("demo-a")
+    def test_runs_clean_and_deploys(self, demo_project):
+        proc = run_demo(demo_project, "demo-a")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         out = proc.stdout
         assert "deployed" in out
         assert "READY" in out
-        assert (EXAMPLE / "state" / "deployed-version").exists()
+        assert (demo_project / "state" / "deployed-version").exists()
         # prod gate was demonstrated: blocked without --approve
         assert "blocked" in out.lower()
 
@@ -49,8 +78,8 @@ class TestDemoA:
 class TestDemoB:
     """Diagnose: fabricated fault -> evidence bundle identifies it."""
 
-    def test_runs_clean_and_finds_fault(self):
-        proc = run_demo("demo-b")
+    def test_runs_clean_and_finds_fault(self, demo_project):
+        proc = run_demo(demo_project, "demo-b")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         out = proc.stdout
         assert "failing signal" in out
@@ -58,7 +87,7 @@ class TestDemoB:
 
 
 class TestLauncherResolution:
-    def test_falls_back_to_python_module_when_not_on_path(self, tmp_path):
+    def test_falls_back_to_python_module_when_not_on_path(self, tmp_path, demo_project):
         """No $COMPOUNDOPS and no compoundops on PATH: the demos must still
         run through `python3 -m compoundops` (pip --user / venv installs are
         often not on PATH)."""
@@ -75,8 +104,8 @@ class TestLauncherResolution:
             "PYTHONPATH": str(REPO_ROOT / "src"),
         }
         proc = subprocess.run(
-            ["sh", str(EXAMPLE / "demos" / "run-demo-c.sh")],
-            cwd=EXAMPLE, env=env, capture_output=True, text=True, timeout=300)
+            ["sh", str(demo_project / "demos" / "run-demo-c.sh")],
+            cwd=demo_project, env=env, capture_output=True, text=True, timeout=300)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "EXP-0001" in proc.stdout
 
@@ -85,8 +114,8 @@ class TestDemoC:
     """Experience reuse: incident -> learn -> verify -> next deploy blocked
     by the experience's preflight check, then succeeds after fixing."""
 
-    def test_runs_clean_and_blocks_second_deploy(self):
-        proc = run_demo("demo-c")
+    def test_runs_clean_and_blocks_second_deploy(self, demo_project):
+        proc = run_demo(demo_project, "demo-c")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         out = proc.stdout
         assert "EXP-0001" in out
@@ -94,15 +123,15 @@ class TestDemoC:
         # the experience blocked the risky deploy, then the fixed one landed
         assert "blocked" in out.lower()
         assert "deployed" in out
-        verified = (EXAMPLE / ".ops" / "knowledge" / "experiences" / "EXP-0001.md").read_text()
+        verified = (demo_project / ".ops" / "knowledge" / "experiences" / "EXP-0001.md").read_text()
         assert "status: verified" in verified
         assert "preflight_checks" in verified
 
-    def test_ends_with_a_healthy_service_report(self):
+    def test_ends_with_a_healthy_service_report(self, demo_project):
         # Demo C starts from a reset machine; the simulated middleware must
         # be up before the first deploy, so the health check inside the
         # demo reports READY instead of DEGRADED on missing dependencies.
-        proc = run_demo("demo-c")
+        proc = run_demo(demo_project, "demo-c")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "health image-search/test: READY" in proc.stdout
         assert "dependency" not in proc.stdout
