@@ -75,6 +75,8 @@ class HealthSpec:
 class LogsSpec:
     paths: list[str] = field(default_factory=list)
     command: str | None = None
+    window_seconds: int | None = None
+    utc_offset_minutes: int | None = None
 
 
 @dataclass

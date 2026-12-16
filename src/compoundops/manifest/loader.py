@@ -330,8 +330,13 @@ def _parse_services(
                 errors.append(f"services.{name}.logs: must be a mapping")
             else:
                 for key in logs_raw:
-                    if key not in {"paths", "command"}:
+                    if key not in {"paths", "command", "window_seconds", "utc_offset_minutes"}:
                         errors.append(f"services.{name}.logs.{key}: unknown field")
+                for key, lower, upper in (("window_seconds", 1, 31536000), ("utc_offset_minutes", -840, 840)):
+                    if key in logs_raw:
+                        value = logs_raw[key]
+                        if type(value) is not int or not lower <= value <= upper:
+                            errors.append(f"services.{name}.logs.{key}: expected integer {lower}..{upper}")
                 has_paths = isinstance(logs_raw.get("paths"), list)
                 has_command = isinstance(logs_raw.get("command"), str) \
                     and bool(logs_raw.get("command"))
@@ -356,6 +361,9 @@ def _parse_services(
                 f"services.{name}.host: unknown host role {host_role!r} "
                 f"(defined roles: {sorted(known_roles) or 'none'})"
             )
+        if logs is not None:
+            logs.window_seconds = logs_raw.get("window_seconds")
+            logs.utc_offset_minutes = logs_raw.get("utc_offset_minutes")
         env_scopes = body.get("environments")
         if env_scopes is not None:
             if (not isinstance(env_scopes, list) or not env_scopes
