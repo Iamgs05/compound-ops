@@ -116,10 +116,11 @@ def _wrap_run_executor(
     trusted = build_trusted_commands(manifest, env, host_role)
     if baseline is not None:
         trusted |= set(baseline.read_only_extra)
+    executor = make_executor(env, host_role, project_root=manifest.root)
+    if isinstance(executor, SSHExecutor):
+        executor.retry_reads = mode is SafetyMode.read
     return GuardedExecutor(
-        LoggingExecutor(
-            make_executor(env, host_role, project_root=manifest.root),
-            recorder),
+        LoggingExecutor(executor, recorder),
         mode,
         extra_allowed=manifest.read_only_commands,
         platform=target_platform(env, host_role),

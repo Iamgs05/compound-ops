@@ -71,12 +71,22 @@ class HealthReport:
     resources: dict
     warnings: list[str]
 
+    @property
+    def collection(self) -> str:
+        probes = [c for s in self.services if s.status != "SKIPPED" for c in s.checks]
+        probes.extend(d.check for d in self.dependencies if d.check)
+        missing = sum(c.name == "transport" for c in probes)
+        if not missing:
+            return "complete"
+        return "partial" if missing < len(probes) else "unavailable"
+
     def service(self, name: str) -> ServiceHealth:
         return next(s for s in self.services if s.name == name)
 
     def to_dict(self) -> dict:
         return {
             "overall": self.overall,
+            "collection": self.collection,
             "services": [s.to_dict() for s in self.services],
             "dependencies": [d.to_dict() for d in self.dependencies],
             "resources": self.resources,
@@ -120,7 +130,7 @@ def check_health(
             dependencies.append(DependencyHealth(
                 name=dep.name,
                 check=CheckResult(
-                    name=dep.name,
+                    name="transport" if result.transport_failed else dep.name,
                     status="PASS" if result.ok else "FAIL",
                     detail=f"exit={result.exit_code} {' '.join(result.stderr.split())[:120]}",
                     command=dep.check,
@@ -211,7 +221,11 @@ def check_service(service: ServiceSpec, executor: Executor, *, platform: str = "
         )
     cmd = health_command(service, platform=platform)
     result = executor.run(cmd, timeout=60)
-    if health.type == "http":
+    if result.transport_failed:
+        check = CheckResult(name="transport", status="FAIL",
+                            detail="SSH unavailable: " + " ".join(result.stderr.split())[:160],
+                            command=cmd)
+    elif health.type == "http":
         if not result.ok:
             check = CheckResult(name="http", status="FAIL",
                                 detail=f"{'HTTP probe' if platform == 'windows' else 'curl'} exit={result.exit_code}: "

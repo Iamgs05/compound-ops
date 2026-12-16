@@ -36,6 +36,10 @@ class CommandResult:
     def ok(self) -> bool:
         return self.status is ExecStatus.successful
 
+    @property
+    def transport_failed(self) -> bool:
+        return self.status is ExecStatus.error and self.exit_code in (255, 0xffffffff)
+
     def to_dict(self) -> dict:
         return {
             "command": self.command,

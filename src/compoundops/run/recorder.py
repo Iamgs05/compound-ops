@@ -26,6 +26,16 @@ from compoundops.models.run import RunStatus, RunStep
 from compoundops.run.redactor import redact
 
 
+def _atomic_write(path: Path, text: str) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -227,10 +237,15 @@ class RunRecorder:
         )
         if mode == "apply":
             _acquire_run_lock(root, rec)
-        (run_dir / "evidence").mkdir(parents=True, exist_ok=True)
-        (run_dir / "status").write_text("running\n", encoding="utf-8")
-        (run_dir / "commands.log").write_text("", encoding="utf-8")
-        rec._write_run_yaml()
+        try:
+            run_dir.mkdir(parents=True)
+            rec._write_run_yaml()
+            (run_dir / "evidence").mkdir()
+            _atomic_write(run_dir / "status", "running\n")
+            (run_dir / "commands.log").touch()
+        except BaseException:
+            _release_run_lock(rec)
+            raise
         return rec
 
     def record_approval(self, entry: dict) -> None:
@@ -261,10 +276,17 @@ class RunRecorder:
             return [self.redact_data(item) for item in data]
         return self.redact(data) if isinstance(data, str) else data
 
+    def add_yaml_evidence(self, name: str, data: dict) -> Path:
+        # Redacting serialized YAML can turn a scalar into an alias.
+        path = self.run_dir / "evidence" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(path, yaml.safe_dump(self.redact_data(data), sort_keys=False, allow_unicode=True))
+        return path
+
     def add_json_evidence(self, name: str, data: dict) -> Path:
         path = self.run_dir / "evidence" / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.redact_data(data), indent=2), encoding="utf-8")
+        _atomic_write(path, json.dumps(self.redact_data(data), indent=2))
         return path
 
     def add_step(self, step: RunStep) -> None:
@@ -287,8 +309,8 @@ class RunRecorder:
         self.resolution = resolution
         self.recalled = recalled or []
         self.finished_at = _now()
-        (self.run_dir / "status").write_text(status.value + "\n", encoding="utf-8")
         self._write_run_yaml()
+        _atomic_write(self.run_dir / "status", status.value + "\n")
         (self.run_dir / "summary.md").write_text(self._summary_md(), encoding="utf-8")
         if self._lock_owned:
             _release_run_lock(self)
@@ -319,9 +341,8 @@ class RunRecorder:
                 p.name for p in (self.run_dir / "evidence").glob("*") if p.is_file()
             ),
         }
-        (self.run_dir / "run.yaml").write_text(
-            yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
-        )
+        _atomic_write(self.run_dir / "run.yaml",
+                      yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
     def _summary_md(self) -> str:
         status = self.status.value if self.status else "running"

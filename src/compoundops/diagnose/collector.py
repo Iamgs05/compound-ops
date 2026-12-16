@@ -59,13 +59,18 @@ class DiagnoseBundle:
     @property
     def failing_signals(self) -> list[str]:
         signals = [f"fact {name} failed to run" for name in self.facts_failed]
-        signals += [f"service {s['name']} unhealthy ({s['status']})"
-                   for s in self.services if s["status"] == "FAILED"]
+        for service in self.services:
+            if service["status"] == "FAILED":
+                cause = ("transport unavailable" if any(
+                    c["name"] == "transport" for c in service.get("checks", [])
+                ) else "unhealthy (FAILED)")
+                signals.append(f"service {service['name']} {cause}")
         signals += [f"service {svc['name']} log channel {i} unavailable"
                     for svc in self.services
                     for i, log in enumerate(svc.get("logs", []), start=1)
                     if log.get("available") is False]
-        signals += [f"dependency {d['name']} unreachable"
+        signals += [f"dependency {d['name']} " + (
+                        "transport unavailable" if d.get("transport_failed") else "unreachable")
                     for d in self.dependencies
                     if d.get("status") == "FAIL"]
         ended = {"failed": "failed", "timeout": "timed out", "error": "errored"}
@@ -150,6 +155,8 @@ def collect_evidence(
                 error = result.stderr.strip()
                 if recorder:
                     error = recorder.redact(error)
+                if result.transport_failed:
+                    error = error.splitlines()[0] if error else "SSH unavailable"
                 reason = error.splitlines()[-1][:160] if error else (
                     "empty output" if result.ok else f"exit={result.exit_code}")
                 partial = f"\n{result.stdout}" if fact.required and result.stdout else ""
@@ -181,6 +188,7 @@ def collect_evidence(
             result = executor.run(dep.check, timeout=30)
             bundle.dependencies.append({
                 "name": dep.name, "status": "PASS" if result.ok else "FAIL",
+                **({"transport_failed": True} if result.transport_failed else {}),
                 "detail": f"exit={result.exit_code}",
             })
         else:

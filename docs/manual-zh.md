@@ -829,6 +829,12 @@ manifest 是 CompoundOps 认识一个项目的**唯一方式**：环境、服务
 
 顶层只认上表 12 个键，多写的键会报 `unknown top-level field`，报错里附全部合法键（见本章末"校验报错怎么读"）。
 
+### 跨目录汇总与证据检查
+
+使用 `compoundops runs report --root DIR --recursive --since 30 --json` 递归扫描。相对路径标识项目，组内按运行 ID 去重。按目录名识别的示例和备份分别列入 `examples` 和 `archives`，不进入主汇总。重名项目保留各自的路径，复制件记入 `duplicates`。不可读记录单列，无法确定时间的残片不计入窗口总数。默认仅扫描直接子目录。
+
+`runs show` 会检查常见 JSON 与 YAML 证据，异常位置列在 `evidence_errors`。历史记录保持原样。健康报告的 `collection` 描述服务和依赖的 SSH 采集覆盖情况。部分或全部无法连接时分别标为 `partial` 或 `unavailable`，仍保留原来的失败状态。
+
 ### 探针范围与证据完整性
 
 从 v0.22.0 起，服务、依赖、磁盘规则和诊断事实均支持 `environments: [dev, test]`。省略时适用于所有环境，空列表或未知环境会导致校验失败。声明磁盘规则后，请为每个需要检查的环境指定适用路径。部署前置检查也只执行当前环境的依赖。
@@ -853,7 +859,7 @@ manifest 是 CompoundOps 认识一个项目的**唯一方式**：环境、服务
 | `env` | mapping：变量=值 | 空 | 注入该环境**每一条**命令的环境变量；值里的 `${VAR}` 在执行时从操作员环境展开（未设置的变量展开为空串）——manifest 只存引用、永不存敏感值 |
 | `bastion` | str | — | 跳板机（`user@host[:port]`），SSH 经 `-J` 跳转；跳板机凭据走你现有的 ssh config / agent，manifest 只存目标不存凭据 |
 | `connect_timeout` | int | 10 | SSH 握手超时（秒，须为正整数）——与每条命令的执行超时是两回事 |
-| `retries` | int (0–3) | 0 | **连接级**失败的重试次数：ssh 层握手/连通失败（含 exit 255）才重试；命令本身非零退出**绝不**重试（半途的部署脚本不该被自动重跑） |
+| `retries` | int (0–3) | 0 | 仅在 read 模式有限重试瞬时连接错误。认证失败、主机身份异常、未知原因的 SSH 255 以及 plan 和 apply 均不重试。 |
 | `two_person_approval` | bool | false | 保护环境双人复核:APPLY 需要两个不同账号各留一条有效授权（见 `compoundops approve`） |
 | `multiplex` | bool | true | ControlMaster 连接复用（一次握手、多条命令复用，后台 socket 保留 10 分钟）；socket 位于 `~/.compoundops/ssh`（0700），目录建不出来时自动退化为不复用 |
 | `password_env` | str | — | 密码认证（仅 `type: ssh`，v0.17.0 起）：操作者 shell 里的**环境变量名**，值永不进 manifest；变量名必须同时列入顶层 `secrets`（脱敏依赖它，漏列校验失败）。执行时经内置 askpass 助手传给 ssh，不落 argv / 盘。见下文「密码认证」小节 |

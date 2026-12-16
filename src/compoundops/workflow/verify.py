@@ -11,7 +11,6 @@ from compoundops.models.manifest import service_scope, target_platform
 from compoundops.models.run import RunStatus, RunStep
 from compoundops.safety.policy import check_workflow
 from compoundops.workflow.base import WorkflowContext, WorkflowResult, log_output
-
 from compoundops.workflow.log_window import classify
 
 _ERROR_PATTERN = re.compile(r"error|fatal|traceback|exception|critical", re.IGNORECASE)

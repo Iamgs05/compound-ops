@@ -9,8 +9,6 @@ signals, 2 blocked by policy.
 
 from __future__ import annotations
 
-import yaml
-
 from compoundops.diagnose.collector import collect_evidence, render_report
 from compoundops.models.manifest import service_scope
 from compoundops.models.run import RunStatus, RunStep
@@ -52,9 +50,7 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
     ))
     report = render_report(bundle)
     payload = ctx.recorder.redact_data(bundle.to_dict())
-    bundle_path = ctx.recorder.add_evidence(
-        "diagnose-bundle.yaml", yaml.safe_dump(payload, sort_keys=False,
-                                               allow_unicode=True))
+    bundle_path = ctx.recorder.add_yaml_evidence("diagnose-bundle.yaml", bundle.to_dict())
     report_path = ctx.recorder.add_evidence("diagnose-report.md", report)
     failing = bundle.failing_signals
     ctx.recorder.add_step(RunStep(

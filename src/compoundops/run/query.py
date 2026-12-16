@@ -8,6 +8,8 @@ unreadable entries instead.
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -102,7 +104,7 @@ def _load_one(run_dir: Path) -> RunSummary:
     # YAML timestamp construction can raise ValueError before field validation.
     try:
         data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError, ValueError, OverflowError):
+    except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError):
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
     if not isinstance(data, dict):
         return RunSummary(id=run_id, dir=run_dir, unreadable=True)
@@ -357,7 +359,7 @@ def read_run_yaml(run: RunSummary) -> dict | None:
         return None
     try:
         data = yaml.safe_load((run.dir / "run.yaml").read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError, ValueError, OverflowError):
+    except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -481,24 +483,100 @@ def _project_name_of(project_dir: Path) -> str:
             (project_dir / ".ops" / "project-ops.yaml").read_text(encoding="utf-8")) or {}
         name = data.get("project", {}).get("name")
         return name if isinstance(name, str) and name else project_dir.name
-    except (OSError, yaml.YAMLError, AttributeError):
+    except (OSError, yaml.YAMLError, ValueError, OverflowError, RecursionError, AttributeError):
         return project_dir.name
 
 
+def _has_runs(path: Path) -> bool:
+    ops = path / ".ops"
+    runs = ops / "runs"
+    return not ops.is_symlink() and not runs.is_symlink() and runs.is_dir()
+
+
 def discover_project_runs(root: Path) -> dict[str, list[RunSummary]]:
-    """Direct children of root that contain .ops/runs -> loaded runs.
-    Label prefers the manifest's project.name, falls back to dir name.
-    When no child qualifies but root itself is a project, it degrades to
-    a single-entry dict (so `--root .` behaves like the plain report)."""
-    root = Path(root)
-    out: dict[str, list[RunSummary]] = {}
-    if root.is_dir():
-        for child in sorted(root.iterdir()):
-            if (child / ".ops" / "runs").is_dir():
-                out[_project_name_of(child)] = load_runs(child)
-    if not out and (root / ".ops" / "runs").is_dir():
-        out[_project_name_of(root)] = load_runs(root)
+    """Look one level down; retain distinct checkouts sharing a name."""
+    paths = [p for p in sorted(root.iterdir()) if not p.is_symlink() and _has_runs(p)] if root.is_dir() else []
+    if not paths and _has_runs(root):
+        paths = [root]
+    out = {}
+    for path in paths:
+        label = _project_name_of(path)
+        while label in out:
+            label += f" [{path.name}]"
+        out[label] = load_runs(path)
     return out
+
+
+def recursive_report(root: Path, *, days: int | None, now: datetime,
+                     env: str | None = None, task: str | None = None) -> dict:
+    """Separate examples and archives from active runs. Never enter .ops trees."""
+    groups = {"active": {}, "examples": {}, "archives": {}}
+    ignored = {".git", ".ops", ".venv", "node_modules", "__pycache__", ".cache", "vendor"}
+    for directory, names, _ in os.walk(root):
+        names[:] = sorted(n for n in names if n not in ignored)
+        path = Path(directory)
+        if not _has_runs(path):
+            continue
+        relative = path.relative_to(root)
+        parts = {part.lower() for part in relative.parts}
+        group = "active"
+        if parts & {"example", "examples"}:
+            group = "examples"
+        elif parts & {"backup", "backups", "archive", "archives", "worktree-backups", "downloads"}:
+            group = "archives"
+        groups[group][relative.as_posix()] = path
+
+    reports = {}
+    for group, projects in groups.items():
+        seen = set()
+        distinct = {}
+        duplicates = {}
+        for label, path in projects.items():
+            unique = []
+            copies = 0
+            for run in load_runs(path):
+                if not run.unreadable:
+                    if (env and run.environment != env) or (task and run.task != task):
+                        continue
+                    if run.id in seen:
+                        copies += 1
+                        continue
+                    seen.add(run.id)
+                unique.append(run)
+            distinct[label] = unique
+            duplicates[label] = copies
+        report = build_multi_report(distinct, days=days, now=now)
+        for row in report["projects"]:
+            label = row["project"]
+            row.update(path=label, project=_project_name_of(projects[label]), duplicates=duplicates[label])
+        reports[group] = report
+    return {**reports["active"], "archives": reports["archives"], "examples": reports["examples"]}
+
+
+def evidence_errors(run: RunSummary) -> list[str]:
+    """Validate known structured files on demand without exposing their contents."""
+    errors = []
+    if not run.dir:
+        return errors
+    root = run.dir / "evidence"
+    if root.is_symlink():
+        return ["evidence: symlink skipped"]
+    for name in ("diagnose-bundle.yaml", "health.json", "inspect.json", "verify.json",
+                 "post-deploy-health.json", "post-task-health.json", "post-rollback-health.json"):
+        path = root / name
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8")
+            payload = json.loads(raw) if name.endswith(".json") else yaml.safe_load(raw)
+            if not isinstance(payload, dict):
+                errors.append(f"{name}: expected mapping")
+        except (ValueError, OSError, yaml.YAMLError, OverflowError, RecursionError) as exc:
+            line = getattr(exc, "lineno", None)
+            if getattr(exc, "problem_mark", None):
+                line = exc.problem_mark.line + 1
+            errors.append(f"{name}: {type(exc).__name__}" + (f" line {line}" if line else ""))
+    return errors
 
 
 def build_multi_report(project_runs: dict[str, list[RunSummary]], *,
@@ -529,8 +607,10 @@ def build_multi_report(project_runs: dict[str, list[RunSummary]], *,
                 and any("preflight" in p for p in r.problems)),
             "unreadable": sum(1 for r in runs if r.unreadable),
         })
+    window = [r for r in merged if not r.unreadable and (
+        cutoff is None or (r.started_at_dt is not None and r.started_at_dt >= cutoff))]
     return {"projects": rows,
-            "global": build_report(merged, merged, days=days, now=now)}
+            "global": build_report(window, merged, days=days, now=now)}
 
 
 def render_multi_report(data: dict) -> str:
@@ -538,8 +618,11 @@ def render_multi_report(data: dict) -> str:
              f"{len(data['projects'])} project(s)"]
     lines += ["", "## Projects"]
     for row in data["projects"]:
+        title = row["project"]
+        if "path" in row:
+            title += f" [{row['path']}] ({row['duplicates']} duplicates)"
         if not row["total"] and not row["unreadable"]:
-            lines.append(f"- {row['project']}: (no runs in window)")
+            lines.append(f"- {title}: (no runs in window)")
             continue
         bits = [f"{row['total']} runs",
                 f"{_pct(row['successful'], row['total'])}% successful",
@@ -549,8 +632,12 @@ def render_multi_report(data: dict) -> str:
             bits.append(f"{row['preflight_blocks']} preflight block(s)")
         if row["unreadable"]:
             bits.append(f"{row['unreadable']} unreadable")
-        lines.append(f"- {row['project']}: " + ", ".join(bits))
-    return "\n".join(lines) + "\n\n" + render_report(data["global"])
+        lines.append(f"- {title}: " + ", ".join(bits))
+    lines += ["", render_report(data["global"])]
+    for group in ("archives", "examples"):
+        if group in data and data[group]["projects"]:
+            lines += [f"## Excluded {group}", render_multi_report(data[group])]
+    return "\n".join(lines)
 
 
 # -- audit export ---------------------------------------------

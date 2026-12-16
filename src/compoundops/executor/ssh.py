@@ -119,6 +119,7 @@ def _config_error_result(argv: list[str], command: str, host: str,
 
 class SSHExecutor:
     def __init__(self, spec: HostSpec, base_env: dict[str, str] | None = None) -> None:
+        self.retry_reads = True
         self.spec = spec
         self.base_env = base_env
         self.host = f"{spec.user}@{spec.host}" if spec.user else spec.host
@@ -134,10 +135,7 @@ class SSHExecutor:
         cwd: str | None = None,
         env: dict[str, str] | None = None,
     ) -> CommandResult:
-        """One attempt per connection-level failure, up to spec.retries.
-        A nonzero-exit command is NEVER retried (rerunning a half-done
-        action script is the hazard); ssh exit 255 counts as connection
-        level, not command failure (ansible UNREACHABLE convention)."""
+        """Retry transient read failures only. Never replay a workflow action."""
         argv = build_argv(self.spec, command, cwd=cwd, env=env,
                           base_env=self.base_env,
                           control_path=self.control_path)
@@ -165,7 +163,7 @@ class SSHExecutor:
         if self.spec.platform == "windows":
             inputs["stdin"] = powershell_input(
                 command, cwd or self.spec.workdir, {**(self.base_env or {}), **(env or {})})
-        attempts = 1 + max(0, self.spec.retries or 0)
+        attempts = 1 + min(3, max(0, self.spec.retries or 0)) if self.retry_reads else 1
         for attempt in range(attempts):
             if attempt:
                 time.sleep(0.3 * attempt)
@@ -181,5 +179,15 @@ class SSHExecutor:
                     stderr=result.stderr
                     + f"\n(ssh connection-level failure, exit {result.exit_code})")
             if result.status is not ExecStatus.error:
+                break
+            detail = result.stderr.lower()
+            if any(marker in detail for marker in (
+                "host key", "host identification", "permission denied", "authentication failed"
+            )):
+                break
+            if result.exit_code is not None and not any(marker in detail for marker in (
+                "connection timed out", "connection reset", "connection closed",
+                "connection refused", "banner exchange", "temporary failure in name resolution",
+            )):
                 break
         return result

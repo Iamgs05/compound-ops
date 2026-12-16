@@ -212,6 +212,8 @@ def build_parser() -> argparse.ArgumentParser:
     runs_rep.add_argument("--root", default=None, metavar="DIR",
                           help="aggregate over the project directories "
                                "under DIR (multi-project report)")
+    runs_rep.add_argument("--recursive", action="store_true",
+                          help="scan nested projects under --root, counting copies only once")
     runs_show = runs_sub.add_parser("show", parents=[runs_common],
                                     help="show one run in full")
     runs_show.add_argument("run_id", metavar="run-id")
@@ -773,6 +775,17 @@ def do_runs(args: argparse.Namespace, project_dir: Path) -> int:
         from compoundops.run.query import build_report, render_report
 
         now = datetime.now().astimezone()
+        if getattr(args, "recursive", False):
+            from compoundops.run.query import recursive_report, render_multi_report
+            if not args.root or not Path(args.root).is_dir():
+                return emit_error(args, "--recursive requires --root DIR", EXIT_CONFIG)
+            data = recursive_report(Path(args.root), days=None if args.all else args.since,
+                                    now=now, env=args.env, task=args.task)
+            if args.json:
+                print(json.dumps({"ok": True, "command": "runs", "data": data}))
+            else:
+                print(render_multi_report(data))
+            return EXIT_OK
         if getattr(args, "root", None):
             from compoundops.run.query import (
                 build_multi_report, discover_project_runs, render_multi_report,
@@ -786,9 +799,9 @@ def do_runs(args: argparse.Namespace, project_dir: Path) -> int:
             wanted_env = getattr(args, "env", None)
             wanted_task = getattr(args, "task", None)
             projects = {
-                name: [r for r in prs if not r.unreadable
-                       and (not wanted_env or r.environment == wanted_env)
-                       and (not wanted_task or r.task == wanted_task)]
+                name: [r for r in prs if r.unreadable or (
+                       (not wanted_env or r.environment == wanted_env)
+                       and (not wanted_task or r.task == wanted_task))]
                 for name, prs in projects.items()}
             if getattr(args, "all", False):
                 days = None
@@ -834,14 +847,20 @@ def do_runs(args: argparse.Namespace, project_dir: Path) -> int:
                 args,
                 f"unknown run '{args.run_id}' — find ids with "
                 f"`compoundops runs list`", EXIT_CONFIG)
+        from compoundops.run.query import evidence_errors
+        issues = evidence_errors(target)
         if getattr(args, "json", False):
             data = read_run_yaml(target)
             payload = data if data is not None else {
                 "id": target.id, "unreadable": True}
             payload["dir"] = str(target.dir)
+            if issues:
+                payload["evidence_errors"] = issues
             print(json.dumps({"ok": True, "command": "runs", "data": payload}))
         else:
             print(render_show(target))
+            for issue in issues:
+                print(f"! {issue}")
         return EXIT_OK
 
     if sub == "audit":
