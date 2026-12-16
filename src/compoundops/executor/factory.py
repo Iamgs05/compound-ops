@@ -91,8 +91,10 @@ def build_trusted_commands(manifest: Manifest, env: EnvironmentSpec | None = Non
         if platform == "posix":
             trusted.update(("free -m", "vm_stat"))
         if manifest.resources:
-            trusted.update(disk_command(rule.path, platform) for rule in manifest.resources.disk)
-        trusted.update(dep.check for dep in manifest.dependencies if dep.check)
+            trusted.update(disk_command(rule.path, platform) for rule in manifest.resources.disk
+                           if not env or rule.environments is None or env.name in rule.environments)
+        deps = manifest.dependencies_for(env.name) if env else manifest.dependencies
+        trusted.update(dep.check for dep in deps if dep.check)
     for service in manifest.services.values():
         if env:
             role = service.host if service.host in env.hosts else None

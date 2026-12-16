@@ -48,6 +48,7 @@ class DiagnoseBundle:
     environment: str
     collected_at: str
     facts: dict
+    facts_unavailable: list[str] = field(default_factory=list)
     facts_failed: list[str] = field(default_factory=list)
     services: list[dict] = field(default_factory=list)
     services_skipped: list[dict] = field(default_factory=list)
@@ -84,6 +85,7 @@ class DiagnoseBundle:
             "environment": self.environment,
             "collected_at": self.collected_at,
             "facts": self.facts,
+            "facts_unavailable": self.facts_unavailable,
             "facts_failed": self.facts_failed,
             "services": self.services,
             "services_skipped": self.services_skipped,
@@ -131,21 +133,30 @@ def collect_evidence(
                                  f"facts/{name}.txt", recorder)
                 break
         bundle.facts[name] = value
+        if value == "(unavailable)":
+            bundle.facts_unavailable.append(name)
 
     if manifest.diagnose:
         for fact in manifest.diagnose.facts:
+            if fact.environments is not None and env_name not in fact.environments:
+                continue
             result = executor.run(fact.command, timeout=30)
-            if result.ok:
+            if result.ok and (not fact.required or result.stdout.strip()):
                 bundle.facts[fact.name] = _bounded(
                     result.stdout or result.stderr or "(no output)", 2000,
                     f"facts/{fact.name}.txt", recorder)
             else:
-                reason = (result.stderr.strip().splitlines()[0][:120]
-                          if result.stderr.strip() else f"exit={result.exit_code}")
-                bundle.facts[fact.name] = f"(command failed: {reason})"
-                if result.status in (ExecStatus.error, ExecStatus.timeout):
-                    # never executed (guard block / timeout): a collection
-                    # failure, not evidence about the target
+                bundle.facts_unavailable.append(fact.name)
+                error = result.stderr.strip()
+                if recorder:
+                    error = recorder.redact(error)
+                reason = error.splitlines()[-1][:160] if error else (
+                    "empty output" if result.ok else f"exit={result.exit_code}")
+                partial = f"\n{result.stdout}" if fact.required and result.stdout else ""
+                bundle.facts[fact.name] = _bounded(
+                    f"(command failed: {reason}){partial}", 2000,
+                    f"facts/{fact.name}.txt", recorder)
+                if fact.required or result.status in (ExecStatus.error, ExecStatus.timeout):
                     bundle.facts_failed.append(fact.name)
 
     if service is not None:
@@ -165,7 +176,7 @@ def collect_evidence(
         bundle.services.append(_probe_service(
             svc, routed, recorder, target_platform(env, svc.host)))
 
-    for dep in manifest.dependencies:
+    for dep in manifest.dependencies_for(env_name):
         if dep.check:
             result = executor.run(dep.check, timeout=30)
             bundle.dependencies.append({
@@ -260,6 +271,7 @@ def render_report(bundle: DiagnoseBundle) -> str:
         f"- **collected_at**: {d['collected_at']}",
         f"- **failing signals**: {', '.join(d['failing_signals']) or 'none'}",
         "",
+        f"- **unavailable facts**: {', '.join(d['facts_unavailable']) or 'none'}",
         "## System facts",
     ]
     for name, value in d["facts"].items():

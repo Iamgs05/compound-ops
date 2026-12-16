@@ -83,6 +83,7 @@ class DiskRule:
 
     path: str
     warn_percent: int = 85
+    environments: list[str] | None = None
 
 
 @dataclass
@@ -94,6 +95,8 @@ class ResourcesSpec:
 class FactSpec:
     name: str
     command: str
+    required: bool = False
+    environments: list[str] | None = None
 
 
 @dataclass
@@ -115,6 +118,7 @@ class ServiceSpec:
 class DependencySpec:
     name: str
     check: str | None = None
+    environments: list[str] | None = None
 
 
 @dataclass
@@ -150,6 +154,10 @@ class Manifest:
     tasks: dict[str, TaskSpec] = field(default_factory=dict)
     resources: ResourcesSpec | None = None
     diagnose: DiagnoseSpec | None = None
+
+
+    def dependencies_for(self, name: str) -> list[DependencySpec]:
+        return [d for d in self.dependencies if d.environments is None or name in d.environments]
 
 
 def service_scope(service: ServiceSpec, env: EnvironmentSpec) -> str | None:

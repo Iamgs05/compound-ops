@@ -114,7 +114,7 @@ def check_health(
         services.append(check_service(service, routed, platform=target_platform(env, service.host)))
 
     dependencies: list[DependencyHealth] = []
-    for dep in manifest.dependencies:
+    for dep in manifest.dependencies_for(env_name):
         if dep.check:
             result = executor.run(dep.check, timeout=30)
             dependencies.append(DependencyHealth(
@@ -139,6 +139,8 @@ def check_health(
     first_raw = ""
     platform = target_platform(env)
     for rule in _disk_rules(manifest):
+        if rule.environments is not None and env_name not in rule.environments:
+            continue
         result = executor.run(disk_command(rule.path, platform), timeout=30)
         percent = disk_percent(result.stdout, platform) if result.ok else None
         if percent is None:

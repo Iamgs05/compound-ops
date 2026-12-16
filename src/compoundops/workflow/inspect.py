@@ -47,7 +47,7 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
     percent = disk_percent(facts["disk"], platform)
 
     dependencies = []
-    for dep in ctx.manifest.dependencies:
+    for dep in ctx.manifest.dependencies_for(ctx.env_name):
         if dep.check:
             result = ctx.executor.run(dep.check, timeout=30)
             dependencies.append({

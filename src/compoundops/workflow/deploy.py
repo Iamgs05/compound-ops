@@ -44,14 +44,14 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
 
     # Inspect (light): dependencies reachable before touching anything
     dep_failures = []
-    for dep in ctx.manifest.dependencies:
+    for dep in ctx.manifest.dependencies_for(ctx.env_name):
         if dep.check:
             result = ctx.executor.run(dep.check, timeout=30)
             if not result.ok:
                 dep_failures.append(f"{dep.name} (exit={result.exit_code})")
     ctx.recorder.add_step(RunStep(
         "inspect", "successful" if not dep_failures else "failed",
-        "; ".join(dep_failures) or f"{len(ctx.manifest.dependencies)} dependencies reachable",
+        "; ".join(dep_failures) or f"{len(ctx.manifest.dependencies_for(ctx.env_name))} dependencies reachable",
     ))
 
     # Preflight: run experience-derived checks (must exit 0)

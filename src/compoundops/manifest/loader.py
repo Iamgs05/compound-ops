@@ -84,14 +84,14 @@ def load_manifest_file(path: str | Path) -> Manifest:
     project = _parse_project(data.get("project"), errors)
     environments = _parse_environments(data.get("environments"), errors)
     services = _parse_services(data.get("services"), environments, errors)
-    dependencies = _parse_dependencies(data.get("dependencies"), errors)
+    dependencies = _parse_dependencies(data.get("dependencies"), errors, environments)
     test = _parse_action("test", data.get("test"), errors)
     deploy = _parse_action("deploy", data.get("deploy"), errors)
     rollback = _parse_action("rollback", data.get("rollback"), errors)
     read_only_commands = _parse_str_list("read_only_commands", data.get("read_only_commands"), errors)
     secrets = _parse_str_list("secrets", data.get("secrets"), errors)
-    resources = _parse_resources(data.get("resources"), errors)
-    diagnose = _parse_diagnose(data.get("diagnose"), errors)
+    resources = _parse_resources(data.get("resources"), errors, environments)
+    diagnose = _parse_diagnose(data.get("diagnose"), errors, environments)
     tasks = _parse_tasks(data.get("tasks"), errors)
 
     for env in environments.values():
@@ -412,7 +412,20 @@ def _parse_health(service: str, raw: object, errors: list[str]) -> HealthSpec | 
     )
 
 
-def _parse_dependencies(raw: object, errors: list[str]) -> list[DependencySpec]:
+def _scope(item: dict, environments: dict, errors: list[str]) -> list[str] | None:
+    if "environments" not in item:
+        return None
+    names = item["environments"]
+    if not isinstance(names, list) or not names or not all(
+        isinstance(n, str) and n in environments for n in names
+    ):
+        errors.append(f"{item.get('name', item.get('path'))}.environments: "
+                      "expected a non-empty list of known environments")
+        return None
+    return names
+
+
+def _parse_dependencies(raw: object, errors: list[str], environments: dict) -> list[DependencySpec]:
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -423,10 +436,10 @@ def _parse_dependencies(raw: object, errors: list[str]) -> list[DependencySpec]:
         if isinstance(item, str):
             deps.append(DependencySpec(name=item, check=None))
         elif isinstance(item, dict) and "name" in item:
-            unknown = set(item) - {"name", "check"}
+            unknown = set(item) - {"name", "check", "environments"}
             for key in unknown:
                 errors.append(f"dependencies[{item.get('name')}].{key}: unknown field")
-            deps.append(DependencySpec(name=str(item["name"]), check=item.get("check")))
+            deps.append(DependencySpec(name=str(item["name"]), check=item.get("check"), environments=_scope(item, environments, errors)))
         else:
             errors.append(f"dependencies: items must be a name or a mapping with 'name', got {item!r}")
     return deps
@@ -516,7 +529,7 @@ def _parse_tasks(raw: object, errors: list[str]) -> dict:
     return tasks
 
 
-def _parse_resources(raw: object, errors: list[str]) -> ResourcesSpec | None:
+def _parse_resources(raw: object, errors: list[str], environments: dict) -> ResourcesSpec | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
@@ -537,18 +550,18 @@ def _parse_resources(raw: object, errors: list[str]) -> ResourcesSpec | None:
             errors.append("resources.disk: each entry must be a mapping with 'path'")
             continue
         for key in item:
-            if key not in {"path", "warn_percent"}:
+            if key not in {"path", "warn_percent", "environments"}:
                 errors.append(f"resources.disk[{item.get('path')}].{key}: unknown field")
         wp = item.get("warn_percent", 85)
         if isinstance(wp, bool) or not isinstance(wp, int):
             errors.append(f"resources.disk[{item.get('path')}].warn_percent: "
                           f"must be an integer")
             continue
-        rules.append(DiskRule(path=str(item["path"]), warn_percent=wp))
+        rules.append(DiskRule(path=str(item["path"]), warn_percent=wp, environments=_scope(item, environments, errors)))
     return ResourcesSpec(disk=rules)
 
 
-def _parse_diagnose(raw: object, errors: list[str]) -> DiagnoseSpec | None:
+def _parse_diagnose(raw: object, errors: list[str], environments: dict) -> DiagnoseSpec | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
@@ -570,9 +583,14 @@ def _parse_diagnose(raw: object, errors: list[str]) -> DiagnoseSpec | None:
                           "with 'name' and 'command'")
             continue
         for key in item:
-            if key not in {"name", "command"}:
+            if key not in {"name", "command", "required", "environments"}:
                 errors.append(f"diagnose.facts.{item.get('name')}.{key}: unknown field")
-        facts.append(FactSpec(name=str(item["name"]), command=str(item["command"])))
+        required = item.get("required", False)
+        if not isinstance(required, bool):
+            errors.append(f"diagnose.facts.{item['name']}.required: expected a boolean")
+            continue
+        facts.append(FactSpec(name=str(item["name"]), command=str(item["command"]),
+                              required=required, environments=_scope(item, environments, errors)))
     return DiagnoseSpec(facts=facts)
 
 
