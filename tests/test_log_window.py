@@ -55,3 +55,15 @@ def test_window_config_is_validated(tmp_project):
     path.write_text(source.replace("window_seconds: 60", "window_seconds: true"))
     with pytest.raises(ManifestError):
         load_manifest(tmp_project)
+
+
+@pytest.mark.parametrize("boundary,wanted", [
+    ("", "READY"), ("==> other.log <==\n", "DEGRADED"),
+    ("--- stderr ---\n", "DEGRADED"), ("unrelated\n", "DEGRADED"),
+])
+def test_java_continuation_stays_with_its_record(tmp_project, healthy_disk, boundary, wanted):
+    stream = f"2020-01-01T00:00:00Z WARN old connection\n{boundary}java.io.IOException: closed"
+    ex = FakeExecutor(script=healthy_disk, policy=lambda c: (0, stream) if c.startswith("tail") else 0)
+    ctx = make_ctx(tmp_project, "verify", SafetyMode.read, executor=ex)
+    ctx.manifest.services["api"].logs.window_seconds = 60
+    assert run(ctx).payload["status"] == wanted

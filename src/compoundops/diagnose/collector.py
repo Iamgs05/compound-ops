@@ -31,6 +31,8 @@ def _bounded(value: str, limit: int, evidence_name: str,
     """Head preview for the bundle. When the output is long, keep the full
     output in an evidence file and leave a pointer in place — eliding the
     middle dropped container rows exactly when they were needed."""
+    if recorder:
+        value = recorder.redact(value)
     if len(value) <= limit:
         return value
     if recorder is None:

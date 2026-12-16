@@ -32,6 +32,30 @@ def timestamp(line: str, offset: int | None) -> datetime | None:
         return None
 
 
+_JAVA = re.compile(
+    r"^(?:(?:Caused by:|Suppressed:)\s*)?(?:[\w$]+\.)+[\w$]*(?:Exception|Error)(?::|$)|^at \S+\("
+)
+
+
+def matching_lines(stream: str, pattern: re.Pattern, logs: LogsSpec) -> list[str]:
+    """Inherit a timestamp only within a contiguous Java stack trace."""
+    matches = []
+    header = None
+    for raw in stream.splitlines():
+        line = raw.strip()
+        if logs.window_seconds is not None:
+            current = _STAMP.match(line)
+            if current:
+                header = current.group()
+            elif header and _JAVA.match(line):
+                line = f"{header} {line}"
+            else:
+                header = None
+        if pattern.search(line):
+            matches.append(line)
+    return matches
+
+
 def classify(lines: list[str], logs: LogsSpec, now: datetime) -> tuple[list[str], list[str], bool]:
     if logs.window_seconds is None:
         return lines, [], False

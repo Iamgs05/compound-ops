@@ -50,3 +50,17 @@ def test_scoped_probes_and_partial_evidence(tmp_project):
 def test_invalid_options(tmp_project, scope, required):
     with pytest.raises(ManifestError):
         configure(tmp_project, scope, required)
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_redact_required_fact_before_preview(tmp_project, code):
+    from compoundops.safety.policy import SafetyMode
+    from test_workflows import make_ctx
+
+    configure(tmp_project)
+    ctx = make_ctx(tmp_project, "diagnose", SafetyMode.read)
+    value = "secret-prefix-never-show-" + "y" * 180
+    ctx.recorder.secret_values = [value]
+    ex = FakeExecutor({"read-layout": (code, "x" * 1900 + value + "x" * 200)})
+    bundle = collect_evidence(ctx.manifest, "dev", ex, recorder=ctx.recorder)
+    assert "secret-prefix" not in bundle.facts["layout"]

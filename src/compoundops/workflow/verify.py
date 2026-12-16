@@ -11,7 +11,7 @@ from compoundops.models.manifest import service_scope, target_platform
 from compoundops.models.run import RunStatus, RunStep
 from compoundops.safety.policy import check_workflow
 from compoundops.workflow.base import WorkflowContext, WorkflowResult, log_output
-from compoundops.workflow.log_window import classify
+from compoundops.workflow.log_window import classify, matching_lines
 
 _ERROR_PATTERN = re.compile(r"error|fatal|traceback|exception|critical", re.IGNORECASE)
 
@@ -48,7 +48,7 @@ def run(ctx: WorkflowContext) -> WorkflowResult:
                 # Redact the whole stream before taking excerpts (secrets can
                 # span lines). A masked keyword must still degrade verification.
                 safe = ctx.recorder.redact(output)
-                lines = [ln.strip() for ln in safe.splitlines() if _ERROR_PATTERN.search(ln)]
+                lines = matching_lines(safe, _ERROR_PATTERN, service.logs)
                 raw_count = sum(bool(_ERROR_PATTERN.search(ln)) for ln in output.splitlines())
                 if len(lines) < raw_count:
                     lines.append("error in redacted log content")
