@@ -1,7 +1,8 @@
 # CompoundOps 十分钟上手
 
 目标：**安装 → 第一次健康检查 → 学会给新项目生成 manifest**。示例项目的
-所有命令都在本地模拟环境运行，只读、安全、可重复。
+所有命令都在本地模拟环境运行，安全、可重复。其中有一步是模拟部署，只会写内置
+示例自己的状态文件，不影响任何真实环境。
 
 | 步骤 | 耗时 |
 |---|---|
@@ -109,13 +110,23 @@ cd examples/image-search
 sh scripts/provision.sh
 ```
 
+启动模拟服务。`deploy` 默认是 plan 模式，只展示将执行的命令；加
+`--mode apply` 才真正执行。这里执行的是示例项目自己的 `scripts/deploy.sh`，
+它的全部作用是往内置示例的 `state/`、`logs/` 下写几个状态文件。这一步只针对
+内置示例：跟着本教程走时，不要在自己的项目上执行 `deploy --mode apply`。
+
+```bash
+$COMPOUNDOPS deploy --env test --mode apply
+```
+
 环境体检——看这台"机器"上跑着什么、依赖是否健康：
 
 ```bash
 $COMPOUNDOPS inspect --env test
 ```
 
-服务健康检查——三个服务逐个探测，给出 READY/DEGRADED/FAILED 和证据：
+服务健康检查——三个服务逐个探测，给出 READY/DEGRADED/FAILED 和证据。
+部署之后三个服务都应为 READY：
 
 ```bash
 $COMPOUNDOPS health --env test

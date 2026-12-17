@@ -4,14 +4,14 @@ Extracts ```bash fenced blocks from docs/quickstart.md and
 docs/quickstart-zh.md (the two must stay in step) and executes the
 runnable ones (blocks that install, clone, touch the user's real skill setup,
 or carry a `# skip-in-doc-test` marker are skipped) inside a scratch copy of
-the repo's example project.
+the repo's example project — in one shell, in document order, with nothing
+set up beforehand.
 
-The scratch is hermetic: on a fresh clone the example's `state/` and
-`logs/` do not exist (gitignored), and provision alone leaves the
-services NOT running — the quickstart's health sample needs them up.
-Before the doc script we therefore bootstrap: reset + provision + one
-CLI deploy (like demos/run-demo-a.sh). No fault injection — the
-quickstart shows no verify sample.
+The scratch is what a fresh clone gives a reader: the example's `state/`,
+`logs/`, `.ops/runs/` and `.ops/knowledge/` are gitignored and absent.
+Provisioning alone leaves the services stopped, so each quickstart has to
+start the simulation itself, and its health step must report all three
+services READY from the documented commands alone (#26).
 """
 import re
 import shutil
@@ -25,6 +25,8 @@ from conftest import doc_test_env
 REPO = Path(__file__).resolve().parents[1]
 DOCS = ["quickstart.md", "quickstart-zh.md"]
 SKIP_MARKERS = ("pip install", "git+", "clone", "skill-install", "# skip-in-doc-test")
+MARK = "### doc-test-block"
+SERVICE_STATE = re.compile(r"^\s+[\w.-]+: (READY|DEGRADED|FAILED)\b", flags=re.M)
 
 
 def runnable_blocks(doc: str) -> list[str]:
@@ -33,6 +35,24 @@ def runnable_blocks(doc: str) -> list[str]:
     kept = [b for b in blocks if not any(m in b for m in SKIP_MARKERS)]
     assert kept, "no runnable blocks found — doc/test convention drifted"
     return kept
+
+
+def run_as_pasted(blocks: list[str], cwd: Path, env: dict[str, str]) -> tuple:
+    """Run the blocks the way a reader pastes them: one shell, in order.
+
+    Returns the completed process and, keyed by block index, what each block
+    printed on stdout.
+    """
+    script = "set -e\n" + "\n".join(
+        f"echo '{MARK}{i}'\n{block}" for i, block in enumerate(blocks))
+    result = subprocess.run(["/bin/sh", "-c", script], cwd=cwd, env=env,
+                            capture_output=True, text=True, timeout=300)
+    printed = {}
+    for part in result.stdout.split(MARK)[1:]:
+        number, _, output = part.partition("\n")
+        if number.isdigit():
+            printed[int(number)] = output
+    return result, printed
 
 
 @pytest.mark.parametrize("doc", DOCS)
@@ -47,23 +67,15 @@ def test_quickstart_commands_run_clean(tmp_path, doc):
         shutil.rmtree(work / "examples" / "image-search" / stale, ignore_errors=True)
 
     env = doc_test_env(REPO, tmp_path)
-    # bootstrap the deployed state the quickstart's health sample assumes;
-    # run as its own subprocess so the doc script's leading
-    # `cd examples/image-search` (from cwd=work) still works
-    bootstrap = "\n".join([
-        "set -e",
-        "cd examples/image-search",
-        "sh scripts/reset.sh",
-        "sh scripts/provision.sh",
-        "$COMPOUNDOPS deploy --env test --mode apply",
-    ])
-    boot = subprocess.run(["/bin/sh", "-c", bootstrap], cwd=work, env=env,
-                          capture_output=True, text=True, timeout=300)
-    assert boot.returncode == 0, (
-        f"bootstrap failed\nstdout:\n{boot.stdout}\nstderr:\n{boot.stderr}")
-
-    script = "set -e\n" + "\n".join(runnable_blocks(doc))
-    result = subprocess.run(["/bin/sh", "-c", script], cwd=work, env=env,
-                            capture_output=True, text=True, timeout=300)
+    blocks = runnable_blocks(doc)
+    result, printed = run_as_pasted(blocks, work, env)
     assert result.returncode == 0, (
         f"{doc}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+
+    # From the documented setup alone, the health step must find all three
+    # services READY. `health` exits 0 for DEGRADED too, so the exit status
+    # alone would let a degraded walkthrough pass.
+    health = [i for i, block in enumerate(blocks) if "health --env test" in block]
+    assert len(health) == 1, "each quickstart should health-check the example once"
+    states = SERVICE_STATE.findall(printed[health[0]])
+    assert states == ["READY"] * 3, printed[health[0]]

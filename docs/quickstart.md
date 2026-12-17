@@ -2,7 +2,8 @@
 
 Goal: **install → first health check → generate a manifest for your own
 project**. Everything below runs against the example project's simulated
-environment: local files only, read-only where it matters, safe to repeat.
+environment: local files only, safe to repeat. One step applies a simulated
+deployment, which writes state inside the bundled example and nowhere else.
 
 | Step | Time |
 |---|---|
@@ -118,6 +119,17 @@ installed):
 sh scripts/provision.sh
 ```
 
+Start the simulated services. `deploy` plans by default and only shows the
+command it would run; `--mode apply` executes it. Here that command is the
+example's own `scripts/deploy.sh`, whose whole effect is to write marker
+files under `state/` and `logs/` in the bundled example. This step is for
+the example only: do not run `deploy --mode apply` on your own project as
+part of this walkthrough.
+
+```bash
+$COMPOUNDOPS deploy --env test --mode apply
+```
+
 Inspect the environment — what runs on this "machine" and whether the
 dependencies are healthy:
 
@@ -126,7 +138,8 @@ $COMPOUNDOPS inspect --env test
 ```
 
 Health-check the services — each one is probed and reported as
-READY / DEGRADED / FAILED with evidence:
+READY / DEGRADED / FAILED with evidence. All three are READY after the
+deploy above:
 
 ```bash
 $COMPOUNDOPS health --env test
