@@ -1,14 +1,17 @@
 """README guards.
 
 The README is the landing page and the PyPI long description. These tests keep
-its images and local links from rotting, and keep the demo GIF small enough
-for the Claude plugin directory, which stops validating when a file in the
-plugin folder — the repository root — reaches 5 MiB.
+its images and local links from rotting, keep the demo GIF small enough for
+the Claude plugin directory, which stops validating when a file in the
+plugin folder — the repository root — reaches 5 MiB, and keep the Status
+section's release series in step with the package version.
 """
 import re
 from pathlib import Path
 
 import pytest
+
+import compoundops
 
 REPO = Path(__file__).resolve().parents[1]
 IN_GIT_CHECKOUT = (REPO / ".git").exists()
@@ -72,3 +75,17 @@ def test_readme_states_its_status_and_points_to_the_community_files():
                    "48 hours", "labels/adoption", "[ROADMAP.md](ROADMAP.md)",
                    "[CONTRIBUTING.md](CONTRIBUTING.md)"):
         assert needle in text, needle
+
+
+@NEEDS_GIT
+def test_readme_status_section_tracks_the_release_series():
+    """Issue 27: the Status section used to stay on the previous release
+    series after a version bump. Major and minor only, so a patch release
+    passes unchanged; versions elsewhere in the README are not checked."""
+    text = readme()
+    assert "## Status" in text
+    section = text.split("## Status", 1)[1].split("\n## ", 1)[0]
+    series = re.findall(r"Version (\d+\.\d+)\.x", section)
+    expected = ".".join(compoundops.__version__.split(".")[:2])
+    assert series == [expected], (
+        f"Status section names {series}, the package is {compoundops.__version__}")
