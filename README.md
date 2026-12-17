@@ -5,54 +5,67 @@
 [![Python](https://img.shields.io/pypi/pyversions/cumulops)](https://pypi.org/project/CumulOps/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-**Agentic delivery, operations & operational memory.** A small, embeddable
-toolkit that lets a code agent (Claude Code, Codex, Cursor) run your project's
-delivery and ops work behind hard safety rails — and turns every incident into
-verified experience that blocks the next one.
+**Turn a deployment failure into a check that catches it next time.**
 
-> Would you let an agent deploy to production?
-> With CompoundOps you can: the agent decides, the CLI executes behind
-> READ / PLAN / APPLY gates, and yesterday's incident becomes tomorrow's
-> preflight check.
+CompoundOps wraps your existing scripts. It records what failed, lets you
+review a proposed fix, and runs the checks you approve before the next
+deploy. You can use the CLI directly or through Claude Code, Codex, or Cursor.
 
-![Demo C: the same fault takes a deploy down once, and is blocked the second time](https://raw.githubusercontent.com/kufeng76/compound-ops/main/docs/assets/demo-c.gif)
+## Try a repeat failure locally
 
-## Why
+In this simulation, two services start before a third fails because a
+runtime is missing. The script restores the runtime and simulates a
+reviewer adding a check. When the runtime disappears again, the check
+blocks the deployment **before the first service starts**.
 
-Agents can already run commands. What they lack is what operations demands: a
-hard line between *looking* and *touching*, evidence instead of vibes, a record
-of what was done — and memory, so the same outage does not happen twice.
-CompoundOps supplies exactly those four things and nothing else. It is not a
-DevOps platform: no server, no database, no UI. A manifest, a CLI and a skill;
-your existing scripts do the work.
+Use Git, [uv](https://docs.astral.sh/uv/), and a POSIX shell in a directory
+with room for a **fresh clone**. No agent, API key, or global CLI install
+is required. Each run resets `state/`, `logs/`, `.ops/runs/`, and
+`.ops/knowledge/` inside `examples/image-search/`.
 
-## Quick start
-
-```bash
-pip install cumulops
-compoundops skill-install --host all        # Claude Code, Codex and Cursor
-git clone https://github.com/kufeng76/compound-ops && cd compound-ops/examples/image-search
-sh demos/run-demo-c.sh                     # watch a repeat incident get blocked
+```sh
+git clone --depth 1 https://github.com/kufeng76/compound-ops.git &&
+uv run --directory compound-ops --isolated --locked sh examples/image-search/demos/run-demo-c.sh
 ```
 
-The package is published on PyPI as **CumulOps**; the command it installs is
-`compoundops`. If pip refuses with `externally-managed-environment` (Homebrew,
-Debian, Ubuntu and Fedora Pythons do), use `pipx install cumulops` or a
-virtualenv.
+Look for these three results in order. The first two failures are intentional.
 
-Demo C is the whole idea in one script (under a minute, local files only): a
-deploy fails, the agent diagnoses it from evidence, the fix is captured as an
-experience, a human verifies it — and when the same fault recurs, the next
-deploy is **blocked before anything runs**.
+| Step | What you should see |
+| --- | --- |
+| First deploy | `deploy command failed (exit=1)` after a partial start |
+| Same fault after review | `EXP-0001` and `blocked as expected — exit 2` |
+| Runtime restored | `verified READY` followed by `Demo C complete` |
 
-Then try it on your own project:
+![Terminal showing a partial deployment, a blocked retry and recovery](https://raw.githubusercontent.com/kufeng76/compound-ops/main/docs/assets/demo-c.gif)
+
+[Read the demo script](examples/image-search/demos/run-demo-c.sh) ·
+[Find a first issue](https://github.com/kufeng76/compound-ops/labels/good%20first%20issue) ·
+[中文快速入门](docs/quickstart-zh.md)
+
+## Use CompoundOps on your project
+
+Install the CLI in a Python 3.10+ virtual environment. The PyPI package is
+**CumulOps** and the command is `compoundops`. For a standalone install,
+use `pipx install cumulops` instead.
+
+```sh
+pip install cumulops
+compoundops --version
+```
+
+To use an agent, install the skill for Claude Code, Codex, and Cursor:
+
+```sh
+compoundops skill-install --host all
+```
+
+In your project directory, ask your agent:
 
 > Help me onboard this project with compoundops
 
-The skill interviews you, drafts `.ops/project-ops.yaml` around the test /
-deploy / rollback scripts you already have, and validates until it passes. New
-here? The [ten-minute quickstart](docs/quickstart.md) goes from install to
-your first health check.
+The skill drafts `.ops/project-ops.yaml` around your existing test, deploy,
+and rollback scripts. Review the commands and targets before running them.
+For a CLI walkthrough, see the [ten-minute quickstart](docs/quickstart.md).
 
 ### Claude Code: install it as a plugin
 
@@ -149,8 +162,10 @@ get a first reply within about 48 hours; there is no SLA.
 [ROADMAP.md](ROADMAP.md) lists what is planned and how to vote on it;
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to pitch in.
 
-Tried it on a real project? Tell me how it went in an issue labeled
-[`adoption`](https://github.com/kufeng76/compound-ops/labels/adoption).
+Tried it on a real project? [Share your result in issue #1](https://github.com/kufeng76/compound-ops/issues/1)
+under [`adoption`](https://github.com/kufeng76/compound-ops/labels/adoption).
+A project type, a command, and what worked or got in the way are enough.
+Leave out logs, hostnames, and credentials.
 
 ## Documentation
 
