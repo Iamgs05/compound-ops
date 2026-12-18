@@ -209,6 +209,21 @@ def _pct(part: int, total: int) -> int:
     return int(round(part * 100 / total)) if total else 0
 
 
+def _failure_description(run: RunSummary) -> str:
+    """First nonblank problem, else nonblank resolution, else placeholder.
+
+    Hand-edited run files can carry blank/whitespace-only entries; those
+    must not hide a later problem or the resolution, nor crash rendering
+    (an empty string has no first line).
+    """
+    for problem in run.problems:
+        if problem.strip():
+            return problem
+    if run.resolution.strip():
+        return run.resolution
+    return "(no problem recorded)"
+
+
 def build_report(
     window_runs: list[RunSummary], disk_runs: list[RunSummary], *,
     days: int | None, now: datetime,
@@ -237,10 +252,9 @@ def build_report(
 
     failures = []
     for run in [r for r in window_runs if r.status in FAILING_STATUSES][:10]:
-        # spec §4.2: first problem → else the run's resolution → else the
-        # placeholder when neither was recorded.
-        problem = (run.problems[0] if run.problems
-                   else run.resolution or "(no problem recorded)")
+        # spec §4.2: first nonblank problem → else the run's nonblank
+        # resolution → else the placeholder when neither was recorded.
+        problem = _failure_description(run)
         failures.append({"id": run.id, "project": run.project,
                          "task": run.task,
                          "environment": run.environment, "status": run.status,
@@ -326,7 +340,9 @@ def render_report(data: dict) -> str:
         lines += ["", "## Recent failures (latest 10)"]
         if data["failures"]:
             for row in data["failures"]:
-                first = row["problem"].splitlines()[0]
+                lines_of = [ln for ln in row["problem"].splitlines()
+                            if ln.strip()]
+                first = lines_of[0] if lines_of else "(no problem recorded)"
                 proj = f"{row.get('project') or '?'}:" if row.get("project") else ""
                 lines.append(f"- {proj}{row['id']} {row['task']}"
                              f"/{row['environment']}"
