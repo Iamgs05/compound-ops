@@ -256,6 +256,55 @@ class TestBuildReport:
                             days=7, now=now)
         assert data["failures"][0]["problem"] == "health status DEGRADED"
 
+    def test_blank_problem_falls_back_to_resolution(self, tmp_path):
+        runs_dir = tmp_path / ".ops" / "runs"
+        write_run(runs_dir, "run-blank", task="deploy", status="failed",
+                  started_at=iso(days_ago(1)), finished_at=iso(days_ago(1)),
+                  problems=[""],
+                  resolution="Restarted the test service")
+        now = datetime.now().astimezone()
+        data = build_report(load_runs(tmp_path), load_runs(tmp_path),
+                            days=7, now=now)
+        assert data["failures"][0]["problem"] == (
+            "Restarted the test service")
+        text = render_report(data)
+        assert "Restarted the test service" in text
+
+    def test_whitespace_problem_skipped_for_next_problem(self, tmp_path):
+        runs_dir = tmp_path / ".ops" / "runs"
+        write_run(runs_dir, "run-ws", task="deploy", status="failed",
+                  started_at=iso(days_ago(1)), finished_at=iso(days_ago(1)),
+                  problems=["   ", "disk full"],
+                  resolution="Restarted the test service")
+        now = datetime.now().astimezone()
+        data = build_report(load_runs(tmp_path), load_runs(tmp_path),
+                            days=7, now=now)
+        assert data["failures"][0]["problem"] == "disk full"
+        assert "disk full" in render_report(data)
+
+    def test_normal_problem_still_wins_over_resolution(self, tmp_path):
+        runs_dir = tmp_path / ".ops" / "runs"
+        write_run(runs_dir, "run-norm", task="deploy", status="failed",
+                  started_at=iso(days_ago(1)), finished_at=iso(days_ago(1)),
+                  problems=["health check failed"],
+                  resolution="Restarted the test service")
+        now = datetime.now().astimezone()
+        data = build_report(load_runs(tmp_path), load_runs(tmp_path),
+                            days=7, now=now)
+        assert data["failures"][0]["problem"] == "health check failed"
+        assert "health check failed" in render_report(data)
+
+    def test_blank_problem_and_resolution_use_placeholder(self, tmp_path):
+        runs_dir = tmp_path / ".ops" / "runs"
+        write_run(runs_dir, "run-empty", task="deploy", status="failed",
+                  started_at=iso(days_ago(1)), finished_at=iso(days_ago(1)),
+                  problems=["", "  "], resolution="   ")
+        now = datetime.now().astimezone()
+        data = build_report(load_runs(tmp_path), load_runs(tmp_path),
+                            days=7, now=now)
+        assert data["failures"][0]["problem"] == "(no problem recorded)"
+        assert "(no problem recorded)" in render_report(data)
+
     def test_experience_activity(self, tmp_path):
         runs = self._corpus(tmp_path)
         now = datetime.now().astimezone()
